@@ -28,7 +28,8 @@ import agents as ag  # noqa: E402
 import quality as ql  # noqa: E402
 import tasks as tk  # noqa: E402
 
-DATA = os.path.join(REPO, "docs", "data")
+DATA = os.path.join(os.path.expanduser("~"), ".claude", "token-budget", "data")   # PRIVATE: per-day rows, dollars, the full review
+PUBLIC = os.path.join(REPO, "docs", "data")                                       # the only thing published: summary.json
 # declared thresholds (heuristics: tune them from your own history)
 RULES = {"cost_up_pct": 20, "cache_floor": 0.85, "cache_drop_pts": 5, "sidechain_share": 0.5, "output_up_pct": 25, "min_prior_days": 3, "min_requests": 30, "error_up_rel_pct": 25, "error_up_abs_pts": 1.5, "saving_pct": 10, "f1_drop": 0.1, "firstpass_drop": 0.10, "min_followed": 10}
 METRICS = ("cost_per_request_estimate", "cache_hit_share", "output_per_request", "tool_error_rate", "first_pass_lower", "cost_per_uncorrected_task")
@@ -263,6 +264,112 @@ def acceptance_findings(acc):
     return f
 
 
+def _week(date_iso):
+    d = datetime.strptime(date_iso, "%Y-%m-%d").date()
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def _boot_diff(after, before, seed=1, reps=2000):
+    """95% interval of mean(after) - mean(before), resampling DAYS (days are the independent unit here)."""
+    import random
+    r = random.Random(seed)
+    out = sorted(sum(r.choice(after) for _ in after) / len(after) - sum(r.choice(before) for _ in before) / len(before) for _ in range(reps))
+    return out[int(0.025 * reps)], out[int(0.975 * reps) - 1]
+
+
+# Levers: what the skill actually pulls on. Cost per task is kept but flagged: the baseline is too noisy to judge a 30% saving with it.
+LEVERS = [
+    ("output_per_request", "Output tokens per request", lambda d: d["output"], lambda d: d["requests"], "lower is the aim"),
+    ("context_per_request", "Input context per request", lambda d: d["fresh_input"] + d["cache_read"] + d["cache_write"], lambda d: d["requests"], "lower is the aim"),
+    ("cache_hit_share", "Cache hit share", lambda d: d["cache_read"], lambda d: d["fresh_input"] + d["cache_read"] + d["cache_write"], "higher is the aim"),
+    ("subagent_cost_share", "Subagent share of cost", lambda d: d["cost_usd_estimate"] * (d.get("subagent_cost_share") or 0), lambda d: d["cost_usd_estimate"], "lower is the aim"),
+    ("cost_per_task", "Cost per task (estimate)", lambda d: d["cost_usd_estimate"], lambda d: d["tasks"], "lower is the aim"),
+]
+
+
+def _day_values(rows, num, den):
+    return [num(d) / den(d) for d in rows if den(d)]
+
+
+def _pooled(rows, num, den):
+    m = sum(den(d) for d in rows)
+    return sum(num(d) for d in rows) / m if m else None
+
+
+def _cv_and_detectable(vals, k=14):
+    import math
+    import statistics
+    if len(vals) < 3 or statistics.mean(vals) == 0:
+        return None, None
+    cv = statistics.stdev(vals) / abs(statistics.mean(vals))
+    return cv, 100 * 2.8 * cv * math.sqrt(1 / len(vals) + 1 / k)  # 80% power, 95% two-sided, normal approximation
+
+
+def build_summary(days, acc, install_day=None, min_days=14):
+    """The ONLY thing published: indexes against the baseline (baseline = 100), weekly, no dollars, no per-day rows, an honest verdict,
+    and for every metric the smallest change the baseline noise would let us detect."""
+    install_day = install_day or INSTALL_DAY
+    ok = [d for d in days if d["status"] == "ok" and d.get("tasks") and d.get("requests")]
+    before = [d for d in ok if d["date"] < install_day]
+    after = [d for d in ok if d["date"] > install_day]
+    metrics = []
+    for key, label, num, den, aim in LEVERS:
+        base = _pooled(before, num, den)
+        vals = _day_values(before, num, den)
+        cv, det = _cv_and_detectable(vals, min_days)
+        m = {"key": key, "label": label, "aim": aim, "baseline_days": len(vals),
+             "day_to_day_variability_cv": round(cv, 2) if cv is not None else None,
+             "smallest_change_detectable_in_14_days_pct": round(det) if det is not None else None,
+             "usable_to_judge_a_30pct_change": bool(det is not None and det <= 30), "series": [], "change_pct": None, "change_ci95_pct": None, "status": "baseline only"}
+        for wk in sorted({_week(d["date"]) for d in ok})[-12:]:
+            rows = [d for d in ok if _week(d["date"]) == wk]
+            v = _pooled(rows, num, den)
+            m["series"].append({"week": wk, "days": len(rows), "index": round(100 * v / base, 1) if v is not None and base else None})
+        if base and len(after) >= min_days and len(vals) >= 7:
+            av = _day_values(after, num, den)
+            lo, hi = _boot_diff(av, vals)
+            mb = sum(vals) / len(vals)
+            m["change_pct"] = round(100 * (_pooled(after, num, den) / base - 1), 1)
+            m["change_ci95_pct"] = [round(100 * lo / mb, 1), round(100 * hi / mb, 1)]
+            if m["change_ci95_pct"][1] < 0:
+                m["status"] = "lower"
+            elif m["change_ci95_pct"][0] > 0:
+                m["status"] = "higher"
+            else:
+                m["status"] = "no detectable change"
+        metrics.append(m)
+    usable = [m["label"] for m in metrics if m["usable_to_judge_a_30pct_change"]]
+    unusable = [m["label"] for m in metrics if not m["usable_to_judge_a_30pct_change"] and m["smallest_change_detectable_in_14_days_pct"] is not None]
+    verdict = {"status": "insufficient", "needed": "at least %d days with data after the install day (excluded) and %d rated follow-ups after it" % (min_days, MIN_RATED)}
+    if len(before) < 7:
+        verdict["text"] = "Not enough baseline yet (%d days with data, 7 needed). No claim is made." % len(before)
+    elif len(after) < min_days:
+        verdict["text"] = "No claim yet: %d of %d days with data since the skill went live. This is a baseline, not a result." % (len(after), min_days)
+    else:
+        moved = [m for m in metrics if m["status"] in ("lower", "higher")]
+        verdict["status"] = "measured"
+        verdict["text"] = "; ".join("%s %s (%+.0f%%)" % (m["label"], m["status"], m["change_pct"]) for m in moved) or "No metric moved beyond what the baseline noise allows."
+    verdict["measurement_limits"] = ("Usable to judge a 30%% change in 14 days: %s. Too noisy for that (the baseline varies too much day to day): %s."
+                                     % (", ".join(usable) or "none", ", ".join(unusable) or "none"))
+    return {
+        "note": "Indexes against the owner's own baseline (baseline = 100). No dollars, no per-day rows. Observational: not a controlled test; days are the unit.",
+        "install_day": install_day,
+        "baseline": {"days": len(before), "first": before[0]["date"] if before else None, "last": before[-1]["date"] if before else None},
+        "after": {"days": len(after)},
+        "metrics": metrics,
+        "acceptance": {"scale": "1 accepted, .75 minor issue, .5 partly, .25 mostly rejected, 0 rejected (rated by the owner)",
+                       "before": _brief(acc.get("before")) if acc else None, "after": _brief(acc.get("after")) if acc else None, "pooled": _brief(acc.get("all")) if acc else None},
+        "verdict": verdict,
+        "caution": "Cost uses declared list prices and is an estimate, not a bill. A lever moving is not proof of a saving; the saving is judged only where the noise allows.",
+    }
+
+
+def _brief(d):
+    if not d or not d.get("rated"):
+        return None
+    return {"rated": d["rated"], "mean": round(d["mean_score"], 2), "ci95": [round(d["mean_ci95"][0], 2), round(d["mean_ci95"][1], 2)]}
+
+
 def write(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf8", newline="\n") as fh:
@@ -275,7 +382,7 @@ def git(*args):
 
 
 def publish(date):
-    git("add", "docs/data")
+    git("add", "docs/data")  # PUBLIC only: summary.json (indexes, weekly); private rows never leave ~/.claude/token-budget/data
     if git("diff", "--cached", "--quiet").returncode == 0:
         print("nothing new to publish")
         return 0
@@ -335,6 +442,7 @@ def main(argv=None):
         "note": "counts and estimated cost only; cost uses declared list prices, not your bill",
         "days": [{k: v for k, v in x.items() if k != "tag"} for x in days]})
     write(os.path.join(DATA, "precision.json"), {"note": "known-answer benchmark runs; quality proxies in history.json are NOT precision", "runs": phist})
+    write(os.path.join(PUBLIC, "summary.json"), build_summary(days, acc))
     write(os.path.join(DATA, "review.json"), {"date": subject["date"], "measured_day": today["date"], "benchmark": bench, "findings": findings, "rules_declared": RULES})
     print("day", today["date"], today["status"], "| reviewed", subject["date"], "| benchmark", bench["status"])
     for x in findings:

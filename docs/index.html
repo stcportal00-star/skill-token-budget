@@ -4,242 +4,96 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>token-budget: a goal-driven skill to cut Claude Code token cost</title>
-<meta name="description" content="A Claude Code skill that works from your goal: measure past usage, find the cause of cost, apply a few levers, re-measure to prove it worked. 30% is a floor, not a ceiling.">
+<meta name="description" content="A Claude Code skill that works from your goal: measure past usage, find what drives cost, apply a few levers, re-measure. With an honest page about what its own benchmark can and cannot show.">
 <style>
-:root{--bg:#fff;--bg2:#f3f6fb;--fg:#15181d;--muted:#525c69;--line:#d3d9e1;--accent:#1a5fb4;--on-accent:#fff;--ok:#17653a;--bad:#a4262c;--term:#12161c;--term-fg:#e6edf3;--r:14px;--dur:.5s}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1318;--bg2:#171d25;--fg:#eef2f7;--muted:#aab4c0;--line:#2f3945;--accent:#8ab4f8;--on-accent:#0b1220;--ok:#6fcf97;--bad:#ff8a80;--term:#0a0d11}}
+:root{--bg:#fff;--fg:#1a1d21;--mu:#5a6470;--ln:#d5dae0;--ac:#1a5fb4;--ok:#17653a;--bad:#a4262c;--cd:#f6f8fa}
+@media (prefers-color-scheme:dark){:root{--bg:#101317;--fg:#e8ecf0;--mu:#a3adb8;--ln:#2e363f;--ac:#8ab4f8;--ok:#6fcf97;--bad:#ff8a80;--cd:#171c22}}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
-main{max-width:62rem;margin:0 auto;padding:0 1.25rem 3rem}
-h1{font-size:clamp(2rem,5.5vw,3.4rem);line-height:1.1;margin:.4rem 0 .8rem;letter-spacing:-.02em}
-h2{font-size:clamp(1.35rem,3vw,1.8rem);margin:0 0 .4rem}
-h3{font-size:1.05rem;margin:.5rem 0 .2rem}
-a{color:var(--accent)}
-section{margin-top:3.5rem}
-.muted{color:var(--muted)}.lead{font-size:1.15rem;max-width:42rem}
-.eyebrow{font-weight:700;font-size:.85rem;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+body{margin:0 auto;max-width:44rem;padding:1.2rem;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:1.35rem;margin:.2rem 0}h2{font-size:1rem;margin:1.8rem 0 .4rem;padding-bottom:.2rem;border-bottom:1px solid var(--ln)}
+a{color:var(--ac)}p{margin:.4rem 0}.mu{color:var(--mu)}
+nav a{margin-right:.9rem}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{text-align:left;padding:.28rem .4rem;border-bottom:1px solid var(--ln);vertical-align:middle}th{color:var(--mu);font-weight:600}
+svg.sp{width:92px;height:20px;display:block}svg.sp polyline{fill:none;stroke:var(--ac);stroke-width:1}svg.sp line{stroke:var(--ln);stroke-width:1}
+.v{padding:.55rem .7rem;border:1px solid var(--ln);border-left:3px solid var(--mu);background:var(--cd);margin:.5rem 0}
+.v.ok{border-left-color:var(--ok)}.v.bad{border-left-color:var(--bad)}
+pre{margin:.4rem 0;padding:.5rem .6rem;overflow:auto;background:var(--cd);border:1px solid var(--ln);font:12px/1.45 ui-monospace,Consolas,monospace}
+code{font:12.5px ui-monospace,Consolas,monospace}
+button,input,textarea{font:inherit;color:inherit}
+button{padding:.25rem .7rem;border:1px solid var(--ln);background:var(--cd);cursor:pointer;min-height:32px}
+button:focus-visible,a:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+textarea{width:100%;min-height:5rem;background:var(--bg);border:1px solid var(--ln);font:12px/1.4 ui-monospace,Consolas,monospace}
+input[type=number]{width:4.5rem;background:var(--bg);border:1px solid var(--ln);padding:.2rem}
+ul{padding-left:1.1rem;margin:.3rem 0}li{margin:.15rem 0}
 .sr{position:absolute;left:-9999px}
-.hero{position:relative;overflow:hidden;margin:0 -1.25rem;padding:3rem 1.25rem 2.5rem;border-radius:0 0 28px 28px;background:var(--bg2)}
-.hero>*{position:relative}
-.glow{position:absolute!important;right:-7rem;top:-6rem;width:28rem;height:28rem;border-radius:50%;background:radial-gradient(circle,var(--accent),transparent 68%);opacity:.2;animation:drift 12s ease-in-out infinite alternate;pointer-events:none}
-@keyframes drift{to{transform:translate(-2rem,2rem) scale(1.1)}}
-.big{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;margin:1.2rem 0 0}
-.big b{font-size:clamp(3rem,10vw,5.5rem);line-height:1;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
-.big span{max-width:26rem}
-.cta{display:flex;flex-wrap:wrap;gap:.7rem;margin:1.4rem 0 0}
-.btn{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:.5rem 1.1rem;border:2px solid var(--accent);border-radius:10px;background:transparent;color:var(--accent);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;transition:transform .15s,box-shadow .15s}
-.btn:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.18)}
-.btn.primary{background:var(--accent);color:var(--on-accent)}
-.btn:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-
-/* loop */
-.loop{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));gap:.8rem;margin:1.4rem 0 0;padding:0;list-style:none;counter-reset:l}
-.loop li{counter-increment:l;position:relative;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:.9rem;transition:transform .2s,box-shadow .2s}
-.loop li:hover{transform:translateY(-3px);box-shadow:0 8px 22px rgba(0,0,0,.14)}
-.loop li::before{content:counter(l);display:grid;place-items:center;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent);color:var(--on-accent);font-weight:800;font-size:.9rem;margin-bottom:.4rem}
-.loop b{display:block}.loop span{font-size:.9rem;color:var(--muted)}
-.note{margin-top:1rem;padding:.8rem 1rem;border-left:5px solid var(--accent);background:var(--bg2);border-radius:0 10px 10px 0}
-
-/* terminal */
-.term{position:relative}
-pre{margin:.6rem 0;padding:1rem 6rem 1rem 1rem;border-radius:10px;overflow:auto;background:var(--term);color:var(--term-fg);font:13px/1.55 ui-monospace,Consolas,monospace}
-.term .btn{position:absolute;top:.5rem;right:.5rem;min-height:36px;padding:.2rem .7rem;font-size:.85rem;color:var(--term-fg);border-color:#6b7684}
-code{background:var(--bg2);padding:.1em .35em;border-radius:4px}
-
-/* compare */
-.panel{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:1.2rem}
-.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:1rem}
-label{display:block;font-weight:650;margin:.3rem 0 .2rem}
-textarea{width:100%;min-height:8rem;background:var(--bg);color:var(--fg);border:1.5px solid var(--muted);border-radius:8px;padding:.5rem;font:12.5px/1.4 ui-monospace,Consolas,monospace}
-input[type=number]{width:6rem;min-height:44px;font:inherit;padding:.2rem .5rem;background:var(--bg);color:var(--fg);border:1.5px solid var(--muted);border-radius:8px}
-.row{display:flex;flex-wrap:wrap;gap:.8rem;align-items:end;margin-top:.8rem}
-#res{margin-top:1.2rem;display:none}
-#res.on{display:block}
-.meter{position:relative;height:2.2rem;margin:.8rem 0 .3rem;border-radius:10px;background:var(--bg);border:1.5px solid var(--line);overflow:visible}
-.meter .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:9px 0 0 9px;background:var(--bad);transition:width 1s cubic-bezier(.2,0,0,1)}
-.meter .fill.met{background:var(--ok)}
-.meter .floor{position:absolute;top:-.5rem;bottom:-.5rem;width:3px;background:var(--fg)}
-.meter .floor::after{content:"floor";position:absolute;top:-1.3rem;left:-1rem;font-size:.75rem;font-weight:700}
-.verdict{font-size:1.2rem;font-weight:750}
-.verdict.ok{color:var(--ok)}.verdict.bad{color:var(--bad)}
-.tag{display:inline-block;padding:.05rem .5rem;border:1.5px solid var(--muted);border-radius:99px;font-size:.8rem;font-weight:650;color:var(--muted)}
-
-.chartbox svg{width:100%;height:auto;display:block}
-.chartbox text{fill:var(--fg);font:600 11px system-ui,sans-serif}.chartbox .mu{fill:var(--muted);font-weight:500}
-.chartbox .ln{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-dasharray:1200;animation:draw 1.4s ease-out both}
-@keyframes draw{from{stroke-dashoffset:1200}}
-.sev{display:inline-block;min-width:4.6rem;text-align:center;padding:0 .4rem;border:1.5px solid currentColor;border-radius:6px;font-size:.75rem;font-weight:800;margin-right:.5rem}
-.sev.HIGH{color:var(--bad)}.sev.MEDIUM{color:var(--fg)}.sev.LOW,.sev.NIT{color:var(--muted)}
-.finds{list-style:none;padding:0;margin:.8rem 0}.finds li{margin:.5rem 0}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line)}
-.band{margin-top:3.5rem;border-radius:20px;padding:2rem 1.5rem;text-align:center;background:var(--accent);color:var(--on-accent)}
-.band .btn{background:var(--bg);color:var(--fg);border-color:var(--bg)}
-footer{margin-top:2rem;font-size:.9rem}
-.js .rv{opacity:0;transform:translateY(18px);transition:opacity var(--dur),transform var(--dur)}
-.js .rv.in{opacity:1;transform:none}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .rv{opacity:1;transform:none}}
-@media (forced-colors:active){.glow{display:none}.panel,.loop li,.btn{border:2px solid CanvasText}.meter .fill{background:Highlight}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
-<main>
-<header class="hero">
- <div class="glow" aria-hidden="true"></div>
- <span class="eyebrow">Claude Code skill &middot; open source &middot; MIT</span>
- <h1>Cut your token bill.<br>Then keep cutting.</h1>
- <p class="lead">You state a goal. The skill measures your past usage, finds <em>why</em> it costs what it costs, applies a few levers, and re-measures to prove it worked. Nothing leaves your machine.</p>
- <div class="big"><b>30%+</b><span>is the <strong>floor</strong>, not the ceiling. If you reach it, the loop keeps going while quality holds.</span></div>
- <div class="cta">
-  <a class="btn primary" href="downloads/token-budget.zip">&#11015; Download the skill (.zip)</a>
-  <a class="btn" href="#compare">Check your result</a>
-  <a class="btn" href="https://github.com/stcportal00-star/skill-token-budget">View on GitHub</a>
- </div>
-</header>
+<h1>token-budget</h1>
+<p>A Claude Code skill that works from <strong>your goal</strong>: it measures your past usage, finds what drives the cost, applies at most three levers, and re-measures. 30% is a floor, not a ceiling.</p>
+<nav><a href="downloads/token-budget.zip">Download (.zip)</a><a href="https://github.com/stcportal00-star/skill-token-budget">GitHub</a><a href="https://github.com/stcportal00-star/skill-token-budget/issues/new?template=feedback.yml">Feedback</a><a href="https://github.com/stcportal00-star/skill-token-budget/blob/main/BENCHMARKS.md">How it is benchmarked</a></nav>
 
-<section class="rv" aria-labelledby="h-loop">
- <h2 id="h-loop">A loop with a goal, not a checklist</h2>
- <p class="muted">Every step is tied to evidence from your own transcripts.</p>
- <ol class="loop">
-  <li><b>Goal</b><span>What to save, and what must not get worse.</span></li>
-  <li><b>Baseline</b><span>Measure past usage from your transcripts.</span></li>
-  <li><b>Diagnose</b><span>Find the measured cause of the cost.</span></li>
-  <li><b>Levers</b><span>At most three, matched to that cause.</span></li>
-  <li><b>Re-measure</b><span>Floor met or not met, with numbers.</span></li>
-  <li><b>Keep cutting</b><span>While the quality guardrail holds.</span></li>
- </ol>
- <p class="note">A drop from simply doing less work is not a saving. The comparison asks you to check that both periods had similar work.</p>
-</section>
+<h2>Does it work? (the owner's own data)</h2>
+<div id="verdict" class="v" role="status">Loading&hellip;</div>
+<table id="mt" aria-describedby="mtnote"><caption class="sr">Lever metrics against the baseline</caption>
+<thead><tr><th>Metric</th><th>Weekly index (baseline 100)</th><th>Change after install</th><th>Smallest change it could detect in 14 days</th></tr></thead><tbody></tbody></table>
+<p id="mtnote" class="mu">Indexes against the owner's own baseline; no dollars, no per-day data. Observational, not a controlled test.</p>
+<p id="acc" class="mu"></p>
 
-<section class="rv" aria-labelledby="h-start">
- <h2 id="h-start">1. Install and measure</h2>
- <div class="term"><pre id="c1">unzip token-budget.zip -d ~/.claude/skills/</pre><button class="btn" type="button" data-copy="c1">Copy</button></div>
- <p class="muted">Then ask Claude Code: &ldquo;use token-budget, goal: cut cost per task 30%&rdquo;. Or measure first:</p>
- <div class="term"><pre id="c2">python ~/.claude/skills/token-budget/scripts/usage_report.py report \
-  --since 2026-11-01 --until 2026-11-15 --json baseline.json</pre><button class="btn" type="button" data-copy="c2">Copy</button></div>
- <p>Runs only on your machine and prints counts, never message text. Cost is an <em>estimate</em> from list prices you can edit in <code>prices.json</code>; it is not your subscription bill. Transcripts older than 30 days are usually deleted, so measure soon.</p>
-</section>
+<h2>How it works</h2>
+<p>1 Goal (what to save, what must not get worse) &middot; 2 Baseline from your transcripts &middot; 3 Diagnose the measured cause &middot; 4 At most three levers &middot; 5 Re-measure: floor met or not &middot; 6 Keep cutting while quality holds. Also: subagent budgets with opt-in hooks, per-task acceptance you rate yourself, optional known-answer test.</p>
 
-<section id="compare" class="rv" aria-labelledby="h-cmp">
- <h2 id="h-cmp">2. Check your result</h2>
- <p class="muted">Paste your two JSON files. Everything stays in your browser: this page makes no network request with your data.</p>
- <div class="panel">
-  <div class="two">
-   <div><label for="b">baseline.json</label><textarea id="b" spellcheck="false"></textarea></div>
-   <div><label for="a">after.json</label><textarea id="a" spellcheck="false"></textarea></div>
-  </div>
-  <div class="row">
-   <div><label for="g">Floor: cut cost per request by at least (%)</label><input id="g" type="number" value="30" min="1" max="99"></div>
-   <button class="btn primary" id="go" type="button">Compare</button>
-   <button class="btn" id="demo" type="button">Load a synthetic example</button>
-  </div>
-  <div id="res" role="status" aria-live="polite">
-   <div class="verdict" id="vd"></div>
-   <div class="meter" aria-hidden="true"><div class="fill" id="fill"></div><div class="floor" id="floor"></div></div>
-   <p class="muted" id="det"></p>
-  </div>
- </div>
-</section>
+<h2>Install and measure</h2>
+<pre>unzip token-budget.zip -d ~/.claude/skills/
+python ~/.claude/skills/token-budget/scripts/usage_report.py report --since 2026-11-01 --json baseline.json</pre>
+<p class="mu">Runs on your machine, prints counts only (no message text). Cost is an estimate from list prices you can edit in <code>prices.json</code>. Transcripts older than about 30 days are usually deleted, so measure soon.</p>
 
-<section class="rv" aria-labelledby="h-daily" id="daily">
- <h2 id="h-daily">Daily benchmark</h2>
- <p class="muted">Measured every morning from the publisher's own Claude Code transcripts and compared with their past days. Counts and estimated cost only, never message text. Cost uses declared list prices, not a bill.</p>
- <div class="panel" id="dly"><p class="muted" id="dlymsg" role="status">Loading the latest results&hellip;</p></div>
-</section>
+<h2>Check your own result (stays in your browser)</h2>
+<p class="mu">Paste two <code>usage_report</code> JSON files. Cost per request depends on the mix of work: compare like with like.</p>
+<textarea id="b" aria-label="baseline.json" placeholder="baseline.json" spellcheck="false"></textarea>
+<textarea id="a" aria-label="after.json" placeholder="after.json" spellcheck="false"></textarea>
+<p><label>Floor (%) <input id="g" type="number" value="30" min="1" max="99"></label> <button id="go" type="button">Compare</button> <span id="out" role="status"></span></p>
 
-<section class="rv" aria-labelledby="h-lim">
- <h2 id="h-lim">Honest limits</h2>
- <ul>
-  <li>Savings depend on your workload. <span class="tag">measured</span> numbers come from your files; prices are <span class="tag">declared</span> in <code>prices.json</code>.</li>
-  <li>The transcript format is not officially documented and was checked against one real transcript only.</li>
-  <li>Vendor percentages without a method are listed as not verified in <a href="https://github.com/stcportal00-star/skill-token-budget/blob/main/skills/token-budget/REFERENCES.md">REFERENCES.md</a>.</li>
- </ul>
-</section>
-
-<div class="band rv">
- <h2>Did it work for you?</h2>
- <p>Open a short GitHub issue with your goal, your before/after numbers (no transcript text) and what was missing. That is how this skill gets better.</p>
- <a class="btn" href="https://github.com/stcportal00-star/skill-token-budget/issues/new?template=feedback.yml">Give feedback on GitHub</a>
-</div>
-<footer class="muted">MIT licence. No tracking, no external requests. Daily results are loaded from this same site.</footer>
-</main>
+<h2>Honest limits</h2>
+<ul>
+<li>Savings depend on your workload; a drop from doing less work is not a saving. Cost is an estimate at list prices, not a bill.</li>
+<li>Day-to-day cost varies so much that most cost metrics cannot show a 30% change in weeks (see the last column above). Mechanism metrics are steadier but are not savings.</li>
+<li>Keyword labels for corrections miss most partial rejections; the owner's own ratings are the quality measure.</li>
+<li>Sources and unverified items: <a href="https://github.com/stcportal00-star/skill-token-budget/blob/main/skills/token-budget/REFERENCES.md">REFERENCES.md</a>. No tracking, no external requests.</li>
+</ul>
 <script>
 (function(){
-document.documentElement.classList.add('js');
 var $=function(i){return document.getElementById(i)};
-function pct(x,y){return (x&&y!=null)?100*(y-x)/x:null}
-function show(cls,txt){var v=$('vd');v.className='verdict '+cls;v.textContent=txt;$('res').className='on'}
-function run(){
-  var meter=$('fill');
-  try{
-    var b=JSON.parse($('b').value),a=JSON.parse($('a').value),g=parseFloat($('g').value);
-    var c=pct(b.cost_per_request_estimate,a.cost_per_request_estimate);
-    if(c===null){show('bad','MISSING: cost per request absent in one file (unpriced model?).');meter.style.width='0';$('det').textContent='';return}
-    var met=c<=-g,cut=Math.max(0,-c),scale=Math.max(60,g*1.5,cut*1.15);
-    show(met?'ok':'bad',(met?'Floor MET':'Floor NOT MET')+': cost per request '+c.toFixed(1)+'% (estimate)');
-    $('floor').style.left=(100*g/scale)+'%';
-    meter.className='fill'+(met?' met':'');
-    meter.style.width='0';
-    requestAnimationFrame(function(){requestAnimationFrame(function(){meter.style.width=Math.min(100,100*cut/scale)+'%'})});
-    $('det').textContent='Cut '+cut.toFixed(1)+'% against a floor of '+g+'%. '+(met?'Keep cutting while the quality guardrail holds. ':'')+'Check that the two periods had similar work: doing less work is not a saving.';
-  }catch(e){show('bad','Could not read the JSON: paste the full contents of both files.');meter.style.width='0';$('det').textContent=''}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function spark(series){
+  var v=series.filter(function(x){return x.index!=null});
+  if(v.length<2)return'';
+  var mx=Math.max(100,Math.max.apply(null,v.map(function(x){return x.index}))),mn=Math.min(100,Math.min.apply(null,v.map(function(x){return x.index})));
+  var W=92,H=20,sx=W/(series.length-1),y=function(i){return H-1-(H-2)*(i-mn)/((mx-mn)||1)};
+  var pts=series.map(function(x,i){return x.index==null?null:(i*sx).toFixed(1)+','+y(x.index).toFixed(1)}).filter(Boolean).join(' ');
+  return'<svg class="sp" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="weekly index, last value '+v[v.length-1].index+'"><line x1="0" x2="'+W+'" y1="'+y(100).toFixed(1)+'" y2="'+y(100).toFixed(1)+'"/><polyline points="'+pts+'"/></svg>';
 }
-$('go').addEventListener('click',run);
-$('demo').addEventListener('click',function(){
-  $('b').value=JSON.stringify({cost_per_request_estimate:0.42,note:'synthetic example, not real usage'},null,1);
-  $('a').value=JSON.stringify({cost_per_request_estimate:0.27,note:'synthetic example, not real usage'},null,1);
-  run();
-  $('det').textContent+=' (Synthetic example, not real usage.)';
+fetch('data/summary.json').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){
+  var vd=d.verdict,ok=vd.status==='measured'||/cheaper|lower/.test(vd.status);
+  $('verdict').className='v'+(vd.status==='insufficient'?'':ok?' ok':' bad');
+  $('verdict').innerHTML='<strong>'+esc(vd.text)+'</strong><br><span class="mu">'+esc(vd.measurement_limits||'')+' Baseline: '+d.baseline.days+' days with data ('+esc(d.baseline.first)+' to '+esc(d.baseline.last)+'); since install: '+d.after.days+'.</span>';
+  $('mt').querySelector('tbody').innerHTML=d.metrics.map(function(m){
+    var last=m.series.filter(function(x){return x.index!=null}).slice(-1)[0];
+    var chg=m.change_pct==null?'<span class="mu">no data yet</span>':(m.change_pct>0?'+':'')+m.change_pct+'% ('+m.change_ci95_pct[0]+' to '+m.change_ci95_pct[1]+') '+esc(m.status);
+    var det=m.smallest_change_detectable_in_14_days_pct==null?'?':'about '+m.smallest_change_detectable_in_14_days_pct+'%'+(m.usable_to_judge_a_30pct_change?'':' (too noisy to judge 30%)');
+    return'<tr><td>'+esc(m.label)+'<br><span class="mu">'+esc(m.aim)+'</span></td><td>'+spark(m.series)+(last?'<span class="mu">'+last.index+'</span>':'')+'</td><td>'+chg+'</td><td>'+det+'</td></tr>'}).join('');
+  var a=d.acceptance,p=a&&a.pooled;
+  $('acc').textContent=p?'Owner-rated acceptance (1 = accepted as is, 0 = rejected): baseline '+(a.before?a.before.mean+' (95% '+a.before.ci95[0]+' to '+a.before.ci95[1]+', n='+a.before.rated+')':'n/a')+'; after install '+(a.after?a.after.mean+' (n='+a.after.rated+')':'no ratings yet')+'.':'';
+}).catch(function(){$('verdict').textContent='No published summary yet (or the page is opened as a local file).'});
+function pct(x,y){return(x&&y!=null)?100*(y-x)/x:null}
+$('go').addEventListener('click',function(){
+  var out=$('out');
+  try{var b=JSON.parse($('b').value),a=JSON.parse($('a').value),g=parseFloat($('g').value),c=pct(b.cost_per_request_estimate,a.cost_per_request_estimate);
+    if(c===null){out.textContent='MISSING: cost per request absent in one file (unpriced model?).';return}
+    out.textContent='Cost per request '+c.toFixed(1)+'% (estimate). Floor -'+g+'%: '+(c<=-g?'MET':'NOT MET')+'. Same kind of work in both periods?'}
+  catch(e){out.textContent='Could not read the JSON: paste both files in full.'}
 });
-Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'),function(b){b.addEventListener('click',function(){
-  var t=$(b.getAttribute('data-copy')).textContent;
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},2000)},function(){b.textContent='Select text'})}else{b.textContent='Select text'}})});
-if('IntersectionObserver' in window){
-  var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.08});
-  Array.prototype.forEach.call(document.querySelectorAll('.rv'),function(el){io.observe(el)});
-}else{Array.prototype.forEach.call(document.querySelectorAll('.rv'),function(el){el.classList.add('in')})}
-})();
-
-(function(){
-var box=document.getElementById('dly'),msg=document.getElementById('dlymsg');
-function f(x,d){return x==null?'MISSING':x.toFixed(d)}
-function sgn(x){return x==null?'MISSING':(x>0?'+':'')+x.toFixed(1)+'%'}
-Promise.all([fetch('data/history.json'),fetch('data/review.json'),fetch('data/precision.json'),fetch('data/acceptance.json')]).then(function(r){
-  if(!r[0].ok||!r[1].ok)throw 0;return Promise.all([r[0].json(),r[1].json(),r[2].ok?r[2].json():{runs:[]},r[3].ok?r[3].json():null])}).then(function(d){
-  var days=d[0].days,rv=d[1],ok=days.filter(function(x){return x.status==='ok'}),last=days.slice(-14);
-  var W=560,H=170,P=34,n=last.length,vals=last.map(function(x){return x.status==='ok'?x.cost_per_request_estimate:null});
-  var mx=Math.max.apply(null,vals.filter(function(v){return v!=null})||[1])||1;
-  function X(i){return P+(W-2*P)*(n<2?0:i/(n-1))}function Y(v){return H-24-(H-50)*v/mx}
-  var pts='',seg=[];vals.forEach(function(v,i){if(v!=null)seg.push(X(i).toFixed(1)+','+Y(v).toFixed(1))});pts=seg.join(' ');
-  var dots=vals.map(function(v,i){return v==null?'<text class="mu" x="'+X(i)+'" y="'+(H-8)+'" text-anchor="middle">&middot;</text>':'<circle cx="'+X(i)+'" cy="'+Y(v)+'" r="3.5" fill="var(--accent)"/>'}).join('');
-  var m=rv.benchmark.metrics&&rv.benchmark.metrics.cost_per_request_estimate,ref='';
-  if(m&&m.recent_median!=null)ref='<line x1="'+P+'" x2="'+(W-P)+'" y1="'+Y(m.recent_median)+'" y2="'+Y(m.recent_median)+'" stroke="var(--muted)" stroke-dasharray="5 4"/><text class="mu" x="'+(W-P)+'" y="'+(Y(m.recent_median)-5)+'" text-anchor="end">recent median $'+m.recent_median.toFixed(3)+'</text>';
-  var sum='Cost per request, last '+n+' days (estimate). Dots missing = no data that day.';
-  var svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+sum+'"><line x1="'+P+'" x2="'+(W-P)+'" y1="'+(H-24)+'" y2="'+(H-24)+'" stroke="var(--line)"/>'+ref+'<polyline class="ln" points="'+pts+'"/>'+dots+'<text class="mu" x="'+P+'" y="'+(H-8)+'">'+last[0].date+'</text><text class="mu" x="'+(W-P)+'" y="'+(H-8)+'" text-anchor="end">'+last[n-1].date+'</text><text class="mu" x="'+P+'" y="14">$'+mx.toFixed(2)+'</text></svg>';
-  var b=rv.benchmark,t='';
-  if(b.status==='ok'){var mm=b.metrics;t='<table><caption class="sr">Latest day against benchmarks</caption><thead><tr><th>'+rv.date+'</th><th>Today</th><th>vs recent median</th><th>vs first-week baseline</th></tr></thead><tbody>'
-    +'<tr><td>Cost per request (est.)</td><td>$'+f(mm.cost_per_request_estimate.today,3)+'</td><td>'+sgn(mm.cost_per_request_estimate.vs_recent_pct)+'</td><td>'+sgn(mm.cost_per_request_estimate.vs_baseline_pct)+'</td></tr>'
-    +'<tr><td>Cache hit share</td><td>'+(mm.cache_hit_share.today==null?'MISSING':(100*mm.cache_hit_share.today).toFixed(1)+'%')+'</td><td>'+sgn(mm.cache_hit_share.vs_recent_pct)+'</td><td>'+sgn(mm.cache_hit_share.vs_baseline_pct)+'</td></tr>'
-    +'<tr><td>Tool error rate (quality proxy)</td><td>'+(mm.tool_error_rate.today==null?'MISSING':(100*mm.tool_error_rate.today).toFixed(1)+'%')+'</td><td>'+sgn(mm.tool_error_rate.vs_recent_pct)+'</td><td>'+sgn(mm.tool_error_rate.vs_baseline_pct)+'</td></tr>'
-    +'<tr><td>First-pass rate of your tasks (no correction or re-open)</td><td>'+(mm.first_pass_lower.today==null?'MISSING':(100*mm.first_pass_lower.today).toFixed(0)+'%')+'</td><td>'+sgn(mm.first_pass_lower.vs_recent_pct)+'</td><td>'+sgn(mm.first_pass_lower.vs_baseline_pct)+'</td></tr>'
-    +'<tr><td>Cost per uncorrected task (est.)</td><td>'+(mm.cost_per_uncorrected_task.today==null?'MISSING':'$'+mm.cost_per_uncorrected_task.today.toFixed(2))+'</td><td>'+sgn(mm.cost_per_uncorrected_task.vs_recent_pct)+'</td><td>'+sgn(mm.cost_per_uncorrected_task.vs_baseline_pct)+'</td></tr>'
-    +'<tr><td>Output per request</td><td>'+f(mm.output_per_request.today,0)+'</td><td>'+sgn(mm.output_per_request.vs_recent_pct)+'</td><td>'+sgn(mm.output_per_request.vs_baseline_pct)+'</td></tr></tbody></table>'}
-  else t='<p><strong>Benchmark '+b.status+':</strong> '+b.reason+'.</p>';
-  var fl='<ul class="finds">'+rv.findings.map(function(x){return'<li><span class="sev '+x.severity+'">'+x.severity+'</span>'+x.finding.replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})+'</li>'}).join('')+'</ul>';
-  var ac=d[3],atxt='';
-  if(ac&&ac.all){
-    var LV=['1.0','0.75','0.5','0.25','0.0'],NM={'1.0':'Accepted as is','0.75':'Minor issue','0.5':'Partly right','0.25':'Mostly rejected','0.0':'Rejected'};
-    function distBox(x,label){if(!x||!x.rated)return'<p class="muted">'+label+': MISSING (no rated items).</p>';
-      var mx=Math.max.apply(null,LV.map(function(k){return x.distribution[k]}))||1;
-      return'<h4 style="margin:.8rem 0 .2rem">'+label+' <span class="muted">n='+x.rated+' rated, '+x.na+' not about quality</span></h4><div role="img" aria-label="'+label+' distribution">'+LV.map(function(k){var v=x.distribution[k];return'<div style="display:grid;grid-template-columns:9rem 1fr 2.5rem;gap:.5rem;align-items:center;margin:.15rem 0"><span>'+NM[k]+'</span><span style="display:block;height:.9rem;border-radius:4px;background:var(--accent);width:'+(100*v/mx)+'%;min-width:'+(v?'4px':'0')+'"></span><b>'+v+'</b></div>'}).join('')+'</div><p class="muted">Mean score '+x.mean_score.toFixed(2)+' (95% interval '+x.mean_ci95[0].toFixed(2)+' to '+x.mean_ci95[1].toFixed(2)+'). Fully accepted '+(100*x.full_acceptance_rate).toFixed(0)+'%, mostly rejected '+(100*x.mostly_rejected_rate).toFixed(0)+'%.</p>'}
-    atxt='<h3>Acceptance of the AI\'s work (rated by the owner)</h3><p class="muted">Each follow-up message is rated for how far it accepted the previous answer: 1 accepted, .75 minor issue, .5 partly right, .25 mostly rejected, 0 rejected, or not about quality (excluded).</p>'+distBox(ac.before,'Before the skill ('+ac.install_day+' excluded)')+distBox(ac.after,'After the skill')
-      +(ac.change_in_mean?'<p><strong>Change in mean score: '+(ac.change_in_mean.value>0?'+':'')+ac.change_in_mean.value.toFixed(2)+'</strong> (95% interval '+ac.change_in_mean.ci95[0].toFixed(2)+' to '+ac.change_in_mean.ci95[1].toFixed(2)+'). '+(ac.change_in_mean.ci95[0]<=0&&ac.change_in_mean.ci95[1]>=0?'No detectable change yet.':'The interval excludes zero.')+'</p>':'<p class="muted">Not enough rated items after the skill to compare yet (about '+ac.min_rated_per_period+' per period are needed).</p>')
-      +'<p class="muted">Pooled so far: '+(ac.all.rated)+' rated. '+(ac.unknown_day?ac.unknown_day+' rated items have an unknown date and are left out of the before/after comparison. ':'')+'Small samples are anecdotes.</p>'}
-  var pr=(d[2].runs||[]),ptxt;
-  if(!pr.length)ptxt='<p><strong>Not run.</strong> This optional test spends tokens, so it is off. Precision of the real work is the first-pass rate above: the share of tasks the user did not correct or re-open. No complaint is not proof of correctness, so read it as a range and a trend.</p>';
-  else ptxt='<table><caption class="sr">Known-answer precision runs</caption><thead><tr><th>Run</th><th>Tasks</th><th>Set F1</th><th>Arith accuracy</th><th>Trivial answerer F1</th><th>Cost</th></tr></thead><tbody>'+pr.slice(-5).map(function(x){return'<tr><td>'+x.file.replace(/[<>&]/g,'')+'</td><td>'+x.n_tasks+'</td><td>'+f(x.set_f1,2)+'</td><td>'+f(x.arith_accuracy,2)+'</td><td>'+f(x.null_f1,2)+'</td><td>'+(typeof x.cost_usd==='number'?'$'+x.cost_usd.toFixed(2):'MISSING')+'</td></tr>'}).join('')+'</tbody></table><p class="muted">Synthetic tasks with known answers; a score is only meaningful next to the trivial answerer. Few tasks means noise.</p>';
-  box.innerHTML='<div class="chartbox">'+svg+'</div>'+t+atxt+'<h3>Known-answer precision (optional)</h3>'+ptxt+'<h3>Daily review</h3>'+fl+'<p class="muted">'+ok.length+' days with data of '+days.length+' covered. Workload differs between days: a lower cost per request is a saving only if the work was similar. Thresholds are declared heuristics. <a href="data/history.json">history.json</a> &middot; <a href="data/review.json">review.json</a></p>';
-}).catch(function(e){if(e)console.error('daily section:',e);msg.textContent='No daily results published yet (or the page is opened as a local file).'});
 })();
 </script>
 </body>

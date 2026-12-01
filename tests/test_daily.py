@@ -23,6 +23,7 @@ class DailyTest(unittest.TestCase):
         os.makedirs(self.root)
         self.data = os.path.join(self.tmp, "data")
         daily.DATA = self.data
+        daily.PUBLIC = os.path.join(self.tmp, "public")
         daily.tk.GOLD = os.path.join(self.tmp, "no-gold.jsonl")
         self.today = datetime.now().astimezone().date()
 
@@ -143,6 +144,74 @@ class AcceptanceTest(unittest.TestCase):
     def test_published_aggregate_has_no_keys_or_text(self):
         blob = json.dumps(daily.acceptance(self.gold([1.0] * 3, [0.75] * 3)))
         self.assertNotIn('"key"', blob)
+
+
+def day(date, cost, tasks, requests=100, out=100000, cr=9000000, fresh=1000, cw=10000, status="ok"):
+    return {"date": date, "status": status, "cost_usd_estimate": cost, "tasks": tasks, "requests": requests, "output": out,
+            "cache_read": cr, "fresh_input": fresh, "cache_write": cw, "subagent_cost_share": 0.5}
+
+
+class SummaryTests(unittest.TestCase):
+    def days(self, n_before, n_after, before_out=1000.0, after_out=1000.0):
+        out = []
+        for i in range(n_before):
+            out.append(day("2026-11-%02d" % (1 + i), 100 + i % 3, 10, out=int((before_out + (i % 3) * 20) * 100)))
+        for i in range(n_after):
+            out.append(day("2026-12-%02d" % (2 + i), 100 + i % 3, 10, out=int((after_out + (i % 3) * 20) * 100)))
+        return out
+
+    def acc(self, rated_after=0):
+        return {"all": None, "before": None, "after": {"rated": rated_after, "mean_score": 0.8, "mean_ci95": [0.7, 0.9]} if rated_after else None}
+
+    def metric(self, s, key):
+        return next(m for m in s["metrics"] if m["key"] == key)
+
+    def test_before_install_it_is_a_baseline_and_makes_no_claim(self):
+        s = daily.build_summary(self.days(12, 0), self.acc())
+        self.assertEqual(s["verdict"]["status"], "insufficient")
+        self.assertIn("baseline, not a result", s["verdict"]["text"])
+        self.assertEqual(s["baseline"]["days"], 12)
+
+    def test_too_little_baseline_is_called_out(self):
+        self.assertIn("Not enough baseline", daily.build_summary(self.days(3, 0), self.acc())["verdict"]["text"])
+
+    def test_public_summary_has_no_dollars_and_no_day_rows(self):
+        s = daily.build_summary(self.days(12, 3), self.acc())
+        blob = json.dumps(s)
+        self.assertNotIn("cost_usd", blob)
+        self.assertNotIn("$", blob)
+        for m in s["metrics"]:
+            self.assertTrue(all(set(x) <= {"week", "days", "index"} for x in m["series"]))
+
+    def test_noisy_baseline_is_declared_unusable_for_judging_30_percent(self):
+        d = [day("2026-11-%02d" % (1 + i), c, 10) for i, c in enumerate([20, 400, 35, 900, 60, 15, 700, 40, 25, 500])]
+        s = daily.build_summary(d, self.acc())
+        m = self.metric(s, "cost_per_task")
+        self.assertFalse(m["usable_to_judge_a_30pct_change"])
+        self.assertGreater(m["smallest_change_detectable_in_14_days_pct"], 30)
+        self.assertIn("Cost per task (estimate)", s["verdict"]["measurement_limits"])
+
+    def test_stable_metric_is_usable(self):
+        s = daily.build_summary(self.days(14, 0), self.acc())
+        self.assertTrue(self.metric(s, "cache_hit_share")["usable_to_judge_a_30pct_change"])
+
+    def test_clear_drop_in_output_per_request_is_reported_lower(self):
+        s = daily.build_summary(self.days(14, 16, 1000.0, 600.0), self.acc())
+        m = self.metric(s, "output_per_request")
+        self.assertEqual(m["status"], "lower")
+        self.assertLess(m["change_pct"], -30)
+        self.assertEqual(s["verdict"]["status"], "measured")
+
+    def test_noise_is_not_called_a_change(self):
+        s = daily.build_summary(self.days(14, 16, 1000.0, 1000.0), self.acc())
+        self.assertEqual(self.metric(s, "output_per_request")["status"], "no detectable change")
+
+    def test_install_day_is_excluded_and_series_is_indexed_to_baseline(self):
+        d = self.days(14, 0) + [day("2026-11-30", 999.0, 10, out=99999999)]
+        s = daily.build_summary(d, self.acc())
+        self.assertEqual(s["after"]["days"], 0)
+        first = next(x for x in self.metric(s, "output_per_request")["series"] if x["index"])
+        self.assertTrue(90 <= first["index"] <= 110)
 
 
 if __name__ == "__main__":

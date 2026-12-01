@@ -41,3 +41,18 @@ Honest note: the skill was written before items 7 and 8 existed. The sources say
 - Power, from the first 18 ratings (SD of scores 0.28, declared from that sample): detecting a change of 0.15 points in mean score with 80% power needs about **56 rated tasks per period**; 0.10 needs about **126**; 0.20 about **31**. Clustering raises these. These use the standard two-sample formula n = 2(z_a/2 + z_b)^2 sd^2 / delta^2 (C).
 - A cost cut counts as a saving only if acceptance (2) and the proxies (4) do not worsen beyond their intervals.
 - Keyword labels never decide anything alone: measured recall against the owner's ratings was about 0.2 on 11 traceable items.
+
+## What the owner's daily data can and cannot show (measured 2026-12-01, 19 baseline days)
+The question "does the skill cut cost?" was put to the published benchmark and the answer is **not answerable with the metrics first chosen**. Day-to-day variability in the baseline (before the skill went live), and the smallest change each metric could detect in 14 days after the install (80% power, 95% interval, days as the unit, normal approximation, declared):
+
+| Metric | Day-to-day variability (CV) | Smallest change detectable in 14 days |
+|---|---|---|
+| Cost per task (estimate) | 1.38 | about 136% |
+| Cost per request (estimate) | 1.12 | about 110% |
+| Subagent share of cost | 0.92 | about 91% |
+| Input context per request | 0.34 | about 33% |
+| Output tokens per request | 0.31 | about 30% |
+| Cache hit share | 0.10 | about 10% |
+
+Reading: a 30% saving in cost per task or per request cannot be seen in two weeks, and is not reliably seen in 60 or 90 days either (about 100% at 60 days on the same arithmetic), because a few heavy workflow days dominate (the median cost per task is about half the mean). Only mechanism metrics are steady enough, and a mechanism moving is not a saving. The skill was installed on 2026-11-30, so there are **0 days after install**: the published numbers are a baseline, not a result.
+**Consequences (declared):** (1) the public page publishes indexes against the baseline, weekly, with no dollars and no per-day rows (detail stays in `~/.claude/token-budget/data`); (2) every metric carries its own detectability so nobody reads noise as a result; (3) cost per request is no longer shown as a headline; (4) a verdict is withheld until at least 14 days exist after the install day; (5) to judge a real 30% saving, use a **controlled comparison on the same tasks** (a fixed set of recurring tasks run with and without the levers; costs tokens, so only with the owner's explicit yes) or a much longer window with the mix of work as a covariate (not built).

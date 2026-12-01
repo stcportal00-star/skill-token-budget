@@ -26,7 +26,7 @@ Licence: MIT (see `LICENSE`).
 
 `tools/daily.py` measures the previous local day from Claude Code transcripts, backfills gaps (up to 30 days),
 compares with the first-week baseline and the recent median, applies a few declared rules to suggest improvements,
-and writes `docs/data/` (counts and estimated cost only: no message text, project names or session ids).
+and keeps the detail PRIVATE in `~/.claude/token-budget/data` (per-day rows, estimated dollars, the full review). Only `docs/data/summary.json` is published: weekly indexes against your own baseline (baseline = 100), no dollars, no per-day rows, an honest verdict, and for every metric the smallest change its day-to-day noise could detect.
 `tools/run_daily.ps1` wraps it for a Windows scheduled task; `--no-push` writes files without publishing.
 Thresholds in `RULES` are declared heuristics, not sourced values. Days with fewer than 30 requests raise no cost finding.
 
@@ -53,7 +53,7 @@ raises a "false saving" only when the precision drop is statistically solid.
 The keyword labels only screen. The owner rates a random sample of follow-ups on a 5-step scale (1, .75, .5, .25, 0, or NA when
 the reply says nothing about quality); `tasks.py degrees` reports the distribution, the mean with a bootstrap interval, and the
 change before vs after the skill. Ratings stay private on the machine (task keys and scores only); only aggregates are
-published to `docs/data/acceptance.json`.
+summarised (mean and interval only) in the published `docs/data/summary.json`.
 
 ## Benchmarks
 

@@ -1,0 +1,261 @@
+{
+ "acceptance": {
+  "after": null,
+  "before": {
+   "ci95": [
+    0.62,
+    1.0
+   ],
+   "mean": 0.78,
+   "rated": 10
+  },
+  "pooled": {
+   "ci95": [
+    0.67,
+    0.9
+   ],
+   "mean": 0.78,
+   "rated": 18
+  },
+  "scale": "1 accepted, .75 minor issue, .5 partly, .25 mostly rejected, 0 rejected (rated by the owner)"
+ },
+ "after": {
+  "days": 0
+ },
+ "baseline": {
+  "days": 19,
+  "first": "2026-10-30",
+  "last": "2026-11-25"
+ },
+ "caution": "Cost uses declared list prices and is an estimate, not a bill. A lever moving is not proof of a saving; the saving is judged only where the noise allows.",
+ "install_day": "2026-11-30",
+ "metrics": [
+  {
+   "aim": "lower is the aim",
+   "baseline_days": 19,
+   "change_ci95_pct": null,
+   "change_pct": null,
+   "day_to_day_variability_cv": 0.31,
+   "key": "output_per_request",
+   "label": "Output tokens per request",
+   "series": [
+    {
+     "days": 2,
+     "index": 65.0,
+     "week": "2026-10-26"
+    },
+    {
+     "days": 5,
+     "index": 105.1,
+     "week": "2026-11-02"
+    },
+    {
+     "days": 6,
+     "index": 85.4,
+     "week": "2026-11-09"
+    },
+    {
+     "days": 3,
+     "index": 93.1,
+     "week": "2026-11-16"
+    },
+    {
+     "days": 3,
+     "index": 126.5,
+     "week": "2026-11-23"
+    },
+    {
+     "days": 1,
+     "index": 101.6,
+     "week": "2026-11-30"
+    }
+   ],
+   "smallest_change_detectable_in_14_days_pct": 30,
+   "status": "baseline only",
+   "usable_to_judge_a_30pct_change": false
+  },
+  {
+   "aim": "lower is the aim",
+   "baseline_days": 19,
+   "change_ci95_pct": null,
+   "change_pct": null,
+   "day_to_day_variability_cv": 0.34,
+   "key": "context_per_request",
+   "label": "Input context per request",
+   "series": [
+    {
+     "days": 2,
+     "index": 103.7,
+     "week": "2026-10-26"
+    },
+    {
+     "days": 5,
+     "index": 69.7,
+     "week": "2026-11-02"
+    },
+    {
+     "days": 6,
+     "index": 127.8,
+     "week": "2026-11-09"
+    },
+    {
+     "days": 3,
+     "index": 144.9,
+     "week": "2026-11-16"
+    },
+    {
+     "days": 3,
+     "index": 126.8,
+     "week": "2026-11-23"
+    },
+    {
+     "days": 1,
+     "index": 81.3,
+     "week": "2026-11-30"
+    }
+   ],
+   "smallest_change_detectable_in_14_days_pct": 33,
+   "status": "baseline only",
+   "usable_to_judge_a_30pct_change": false
+  },
+  {
+   "aim": "higher is the aim",
+   "baseline_days": 19,
+   "change_ci95_pct": null,
+   "change_pct": null,
+   "day_to_day_variability_cv": 0.1,
+   "key": "cache_hit_share",
+   "label": "Cache hit share",
+   "series": [
+    {
+     "days": 2,
+     "index": 100.6,
+     "week": "2026-10-26"
+    },
+    {
+     "days": 5,
+     "index": 98.8,
+     "week": "2026-11-02"
+    },
+    {
+     "days": 6,
+     "index": 101.3,
+     "week": "2026-11-09"
+    },
+    {
+     "days": 3,
+     "index": 99.1,
+     "week": "2026-11-16"
+    },
+    {
+     "days": 3,
+     "index": 100.5,
+     "week": "2026-11-23"
+    },
+    {
+     "days": 1,
+     "index": 100.2,
+     "week": "2026-11-30"
+    }
+   ],
+   "smallest_change_detectable_in_14_days_pct": 10,
+   "status": "baseline only",
+   "usable_to_judge_a_30pct_change": true
+  },
+  {
+   "aim": "lower is the aim",
+   "baseline_days": 19,
+   "change_ci95_pct": null,
+   "change_pct": null,
+   "day_to_day_variability_cv": 0.92,
+   "key": "subagent_cost_share",
+   "label": "Subagent share of cost",
+   "series": [
+    {
+     "days": 2,
+     "index": 89.4,
+     "week": "2026-10-26"
+    },
+    {
+     "days": 5,
+     "index": 144.6,
+     "week": "2026-11-02"
+    },
+    {
+     "days": 6,
+     "index": 28.5,
+     "week": "2026-11-09"
+    },
+    {
+     "days": 3,
+     "index": 82.4,
+     "week": "2026-11-16"
+    },
+    {
+     "days": 3,
+     "index": 114.3,
+     "week": "2026-11-23"
+    },
+    {
+     "days": 1,
+     "index": 10.5,
+     "week": "2026-11-30"
+    }
+   ],
+   "smallest_change_detectable_in_14_days_pct": 91,
+   "status": "baseline only",
+   "usable_to_judge_a_30pct_change": false
+  },
+  {
+   "aim": "lower is the aim",
+   "baseline_days": 19,
+   "change_ci95_pct": null,
+   "change_pct": null,
+   "day_to_day_variability_cv": 1.38,
+   "key": "cost_per_task",
+   "label": "Cost per task (estimate)",
+   "series": [
+    {
+     "days": 2,
+     "index": 52.6,
+     "week": "2026-10-26"
+    },
+    {
+     "days": 5,
+     "index": 171.1,
+     "week": "2026-11-02"
+    },
+    {
+     "days": 6,
+     "index": 54.5,
+     "week": "2026-11-09"
+    },
+    {
+     "days": 3,
+     "index": 142.3,
+     "week": "2026-11-16"
+    },
+    {
+     "days": 3,
+     "index": 125.5,
+     "week": "2026-11-23"
+    },
+    {
+     "days": 1,
+     "index": 7.5,
+     "week": "2026-11-30"
+    }
+   ],
+   "smallest_change_detectable_in_14_days_pct": 136,
+   "status": "baseline only",
+   "usable_to_judge_a_30pct_change": false
+  }
+ ],
+ "note": "Indexes against the owner's own baseline (baseline = 100). No dollars, no per-day rows. Observational: not a controlled test; days are the unit.",
+ "verdict": {
+  "measurement_limits": "Usable to judge a 30% change in 14 days: Cache hit share. Too noisy for that (the baseline varies too much day to day): Output tokens per request, Input context per request, Subagent share of cost, Cost per task (estimate).",
+  "needed": "at least 14 days with data after the install day (excluded) and 30 rated follow-ups after it",
+  "status": "insufficient",
+  "text": "No claim yet: 0 of 14 days with data since the skill went live. This is a baseline, not a result."
+ }
+}
