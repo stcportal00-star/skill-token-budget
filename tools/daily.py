@@ -27,6 +27,7 @@ import usage_report as ur  # noqa: E402
 import agents as ag  # noqa: E402
 import quality as ql  # noqa: E402
 import tasks as tk  # noqa: E402
+import addressable as ad  # noqa: E402
 
 DATA = os.path.join(os.path.expanduser("~"), ".claude", "token-budget", "data")   # PRIVATE: per-day rows, dollars, the full review
 PUBLIC = os.path.join(REPO, "docs", "data")                                       # the only thing published: summary.json
@@ -72,7 +73,8 @@ def record_for(d, reqs, prices, qual=None, tasks=None):
         rec.update({"tasks": ts["tasks"], "tasks_followed": ts["followed"], "tasks_corrected": ts["corrected"], "tasks_reopened": ts["reopened"],
                     "first_pass_lower": ts["no_correction_lower"], "first_pass_upper": ts["no_correction_upper"],
                     "verified_rate": ts["verified_rate"], "retries_per_task": ts["retries_per_task"],
-                    "cost_per_task": ts["cost_per_task"], "cost_per_uncorrected_task": ts["cost_per_uncorrected_task"]})
+                    "cost_per_task": ts["cost_per_task"], "cost_per_uncorrected_task": ts["cost_per_uncorrected_task"],
+                    "task_rows": task_rows(tasks)})
     return rec
 
 
@@ -277,10 +279,142 @@ def _boot_diff(after, before, seed=1, reps=2000):
     return out[int(0.025 * reps)], out[int(0.975 * reps) - 1]
 
 
+def task_rows(tasks):
+    """Compact private rows for the complexity-adjusted comparison: cost, prompt length, files edited, tests run. No text."""
+    return [{"c": round(t["cost"], 4), "p": len(t["text"]), "f": len(t["files"]), "t": 1 if t["tests"] else 0} for t in tasks if t.get("cost", 0) > 0]
+
+
+def _bin_f(n):
+    return 0 if n == 0 else 1 if n <= 2 else 2 if n <= 6 else 3
+
+
+def _bin_p(n):
+    return 0 if n < 60 else 1 if n < 250 else 2
+
+
+def _key(r):
+    return (_bin_f(r["f"]), r["t"], _bin_p(r["p"]))
+
+
+def complexity_adjusted(days, install_day=None, min_tasks=200, min_days=10, k_min=8, seed=1, reps=2000):
+    """Cost of a task relative to what a task of the SAME observable complexity cost in the baseline (files edited, tests run, prompt size).
+    Baseline tasks use leave-one-day-out expectations (no peeking); different tasks of similar complexity are compared, nothing is re-run, nothing is spent.
+    Decision interval is 99% because the result is looked at every day (declared). Days are the independent unit."""
+    import math
+    import random
+    import statistics
+    install_day = install_day or INSTALL_DAY
+    by_day = {d["date"]: [r for r in d.get("task_rows", []) if r["c"] > 0] for d in days if d.get("task_rows")}
+    before = {k: v for k, v in by_day.items() if k < install_day and v}
+    after = {k: v for k, v in by_day.items() if k > install_day and v}
+    n0 = sum(len(v) for v in before.values())
+    out = {"method": "log cost minus the baseline mean log cost of tasks in the same stratum (files edited, tests run, prompt size); leave-one-day-out for baseline tasks",
+           "baseline_tasks": n0, "baseline_days": len(before), "after_tasks": sum(len(v) for v in after.values()), "after_days": len(after),
+           "min_tasks_for_a_claim": min_tasks, "min_days_for_a_claim": min_days, "decision_interval": "99% (looked at daily)",
+           "status": "insufficient", "text": ""}
+    if n0 < 100 or len(before) < 7:
+        out["text"] = "Not enough baseline tasks yet (%d tasks, %d days) for a complexity-adjusted comparison." % (n0, len(before))
+        return out
+    full, filec, glob_ = {}, {}, [0.0, 0]
+    dayagg = {}
+    for dday, rows in before.items():
+        for r in rows:
+            lc = math.log(r["c"])
+            for table, key in ((full, _key(r)), (filec, _bin_f(r["f"]))):
+                e = table.setdefault(key, [0.0, 0])
+                e[0] += lc
+                e[1] += 1
+            glob_[0] += lc
+            glob_[1] += 1
+            da = dayagg.setdefault(dday, {"f": {}, "c": {}, "g": [0.0, 0]})
+            for sub, key in (("f", _key(r)), ("c", _bin_f(r["f"]))):
+                e = da[sub].setdefault(key, [0.0, 0])
+                e[0] += lc
+                e[1] += 1
+            da["g"][0] += lc
+            da["g"][1] += 1
+
+    def expected(r, dday=None):
+        for table, sub, key in ((full, "f", _key(r)), (filec, "c", _bin_f(r["f"]))):
+            s, n = table.get(key, [0.0, 0])
+            if dday is not None:
+                ds, dn = dayagg[dday][sub].get(key, [0.0, 0])
+                s, n = s - ds, n - dn
+            if n >= k_min:
+                return s / n
+        s, n = glob_[0], glob_[1]
+        if dday is not None:
+            s, n = s - dayagg[dday]["g"][0], n - dayagg[dday]["g"][1]
+        return s / n
+
+    resid_b = {dday: [math.log(r["c"]) - expected(r, dday) for r in rows] for dday, rows in before.items()}
+    resid_a = {dday: [math.log(r["c"]) - expected(r) for r in rows] for dday, rows in after.items()}
+    flat_b = [x for v in resid_b.values() for x in v]
+    raw_b = [math.log(r["c"]) for rows in before.values() for r in rows]
+    sd_res, sd_raw = statistics.stdev(flat_b), statistics.stdev(raw_b)
+    out["residual_sd_log"] = round(sd_res, 2)
+    out["raw_sd_log"] = round(sd_raw, 2)
+    out["explained_share_out_of_sample"] = round(1 - (sd_res / sd_raw) ** 2, 2)
+    # intraclass correlation by day (for the design effect)
+    k = len(resid_b)
+    mu = statistics.mean(flat_b)
+    ssb = sum(len(v) * (statistics.mean(v) - mu) ** 2 for v in resid_b.values()) / (k - 1)
+    ssw = sum(sum((x - statistics.mean(v)) ** 2 for x in v) for v in resid_b.values()) / (n0 - k)
+    m0 = (n0 - sum(len(v) ** 2 for v in resid_b.values()) / n0) / (k - 1)
+    icc = max(0.0, (ssb - ssw) / (ssb + (m0 - 1) * ssw)) if (ssb + (m0 - 1) * ssw) else 0.0
+    per_day = n0 / k
+    deff = 1 + (per_day - 1) * icc
+    out["tasks_per_day"] = round(per_day, 1)
+    out["detectable_reduction_pct"] = {}
+    for nd in (14, 30, 60, 90):
+        se = sd_res * math.sqrt(deff) * math.sqrt(1 / n0 + 1 / (per_day * nd))
+        out["detectable_reduction_pct"]["%d_days" % nd] = round(100 * (1 - math.exp(-2.8 * se)))
+    out["detectable_reduction_pct"]["limit_with_this_baseline"] = round(100 * (1 - math.exp(-2.8 * sd_res * math.sqrt(deff) * math.sqrt(1 / n0))))
+    if out["after_tasks"] < min_tasks or len(after) < min_days:
+        out["text"] = ("No claim yet: %d tasks over %d days since the skill went live (need %d tasks and %d days). With the current baseline a cut of about "
+                       "%d%% could be seen after 14 days, %d%% after 30, and no cut smaller than about %d%% however long we wait, because the baseline is small."
+                       % (out["after_tasks"], len(after), min_tasks, min_days, out["detectable_reduction_pct"]["14_days"],
+                          out["detectable_reduction_pct"]["30_days"], out["detectable_reduction_pct"]["limit_with_this_baseline"]))
+        return out
+    r = random.Random(seed)
+    bd, ad = list(resid_b.values()), list(resid_a.values())
+    diffs = []
+    for _ in range(reps):
+        pb = [bd[r.randrange(len(bd))] for _ in bd]
+        pa = [ad[r.randrange(len(ad))] for _ in ad]
+        diffs.append(sum(sum(v) for v in pa) / sum(len(v) for v in pa) - sum(sum(v) for v in pb) / sum(len(v) for v in pb))
+    diffs.sort()
+    d = sum(x for v in ad for x in v) / sum(len(v) for v in ad) - statistics.mean(flat_b)
+    lo99, hi99 = diffs[int(0.005 * reps)], diffs[int(0.995 * reps) - 1]
+    lo95, hi95 = diffs[int(0.025 * reps)], diffs[int(0.975 * reps) - 1]
+    pct = lambda x: round(100 * (math.exp(x) - 1), 1)  # noqa: E731
+    out.update({"change_pct": pct(d), "ci95_pct": [pct(lo95), pct(hi95)], "ci99_pct": [pct(lo99), pct(hi99)]})
+    if hi99 < 0:
+        out["status"], out["text"] = "lower", "Cost of a task, against tasks of the same complexity, is lower: %+.0f%% (99%% interval %+.0f%% to %+.0f%%)." % (pct(d), pct(lo99), pct(hi99))
+    elif lo99 > 0:
+        out["status"], out["text"] = "higher", "Cost of a task, against tasks of the same complexity, is higher: %+.0f%% (99%% interval %+.0f%% to %+.0f%%)." % (pct(d), pct(lo99), pct(hi99))
+    else:
+        out["status"], out["text"] = "no detectable change", "No detectable change in cost against tasks of the same complexity (%+.0f%%, 99%% interval %+.0f%% to %+.0f%%)." % (pct(d), pct(lo99), pct(hi99))
+    return out
+
+
+def refresh_addressable(root, since, path, force=False, max_age_days=7):
+    """Weekly: price each lever against the baseline history (addressable.py). Returns the percentage-only public view."""
+    import time
+    if force or not os.path.exists(path) or (time.time() - os.path.getmtime(path)) > max_age_days * 86400:
+        reqs = ur.iter_requests(root, since, None)
+        if not reqs:
+            return None
+        res = ad.analyse(reqs, ur.load_prices(), ad.readonly_agents(root, since))
+        write(path, res)
+    with open(path, encoding="utf8") as f:
+        return ad.public_view(json.load(f))
+
+
 # Levers: what the skill actually pulls on. Cost per task is kept but flagged: the baseline is too noisy to judge a 30% saving with it.
 LEVERS = [
-    ("output_per_request", "Output tokens per request", lambda d: d["output"], lambda d: d["requests"], "lower is the aim"),
     ("context_per_request", "Input context per request", lambda d: d["fresh_input"] + d["cache_read"] + d["cache_write"], lambda d: d["requests"], "lower is the aim"),
+    ("output_per_request", "Output tokens per request", lambda d: d["output"], lambda d: d["requests"], "lower is the aim"),
     ("cache_hit_share", "Cache hit share", lambda d: d["cache_read"], lambda d: d["fresh_input"] + d["cache_read"] + d["cache_write"], "higher is the aim"),
     ("subagent_cost_share", "Subagent share of cost", lambda d: d["cost_usd_estimate"] * (d.get("subagent_cost_share") or 0), lambda d: d["cost_usd_estimate"], "lower is the aim"),
     ("cost_per_task", "Cost per task (estimate)", lambda d: d["cost_usd_estimate"], lambda d: d["tasks"], "lower is the aim"),
@@ -305,7 +439,7 @@ def _cv_and_detectable(vals, k=14):
     return cv, 100 * 2.8 * cv * math.sqrt(1 / len(vals) + 1 / k)  # 80% power, 95% two-sided, normal approximation
 
 
-def build_summary(days, acc, install_day=None, min_days=14):
+def build_summary(days, acc, install_day=None, min_days=14, adj=None, addr=None):
     """The ONLY thing published: indexes against the baseline (baseline = 100), weekly, no dollars, no per-day rows, an honest verdict,
     and for every metric the smallest change the baseline noise would let us detect."""
     install_day = install_day or INSTALL_DAY
@@ -349,6 +483,9 @@ def build_summary(days, acc, install_day=None, min_days=14):
         moved = [m for m in metrics if m["status"] in ("lower", "higher")]
         verdict["status"] = "measured"
         verdict["text"] = "; ".join("%s %s (%+.0f%%)" % (m["label"], m["status"], m["change_pct"]) for m in moved) or "No metric moved beyond what the baseline noise allows."
+    if adj and adj.get("status") in ("lower", "higher", "no detectable change"):
+        verdict["status"] = "measured"
+        verdict["text"] = adj["text"] + " " + verdict.get("text", "")
     verdict["measurement_limits"] = ("Usable to judge a 30%% change in 14 days: %s. Too noisy for that (the baseline varies too much day to day): %s."
                                      % (", ".join(usable) or "none", ", ".join(unusable) or "none"))
     return {
@@ -356,7 +493,7 @@ def build_summary(days, acc, install_day=None, min_days=14):
         "install_day": install_day,
         "baseline": {"days": len(before), "first": before[0]["date"] if before else None, "last": before[-1]["date"] if before else None},
         "after": {"days": len(after)},
-        "metrics": metrics,
+        "metrics": metrics, "complexity_adjusted": adj, "addressable": addr,
         "acceptance": {"scale": "1 accepted, .75 minor issue, .5 partly, .25 mostly rejected, 0 rejected (rated by the owner)",
                        "before": _brief(acc.get("before")) if acc else None, "after": _brief(acc.get("after")) if acc else None, "pooled": _brief(acc.get("all")) if acc else None},
         "verdict": verdict,
@@ -404,6 +541,7 @@ def main(argv=None):
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--date", help="measure this local day (YYYY-MM-DD) instead of yesterday")
     ap.add_argument("--no-push", action="store_true")
+    ap.add_argument("--rebuild", action="store_true", help="re-measure every day still present in the transcripts (keeps older records for days whose transcripts are gone)")
     a = ap.parse_args(argv)
     root = os.path.expanduser(a.root)
     prices = ur.load_prices()
@@ -413,10 +551,12 @@ def main(argv=None):
     want = set()
     d = first
     while d <= target:  # fill gaps; MISSING days are recorded too so they are not rescanned forever
-        if d.isoformat() not in have or d == target:
+        if d.isoformat() not in have or d == target or a.rebuild:
             want.add(d.isoformat())
         d += timedelta(days=1)
     for key, rec in measure_range(first, target, root, prices, want).items():
+        if rec["status"] != "ok" and have.get(key, {}).get("status") == "ok":
+            continue  # transcripts for that day are gone: keep the record we already have
         write(os.path.join(DATA, "days", key + ".json"), rec)
         have[key] = rec
     days = [have[k] for k in sorted(have)]
@@ -440,9 +580,11 @@ def main(argv=None):
         findings.insert(0, {"severity": "LOW", "id": "no-data", "finding": "MISSING: no usage measured for %s. Reviewing the latest day with data (%s) instead." % (today["date"], subject["date"])})
     write(os.path.join(DATA, "history.json"), {
         "note": "counts and estimated cost only; cost uses declared list prices, not your bill",
-        "days": [{k: v for k, v in x.items() if k != "tag"} for x in days]})
+        "days": [{k: v for k, v in x.items() if k not in ("tag", "task_rows")} for x in days]})
     write(os.path.join(DATA, "precision.json"), {"note": "known-answer benchmark runs; quality proxies in history.json are NOT precision", "runs": phist})
-    write(os.path.join(PUBLIC, "summary.json"), build_summary(days, acc))
+    adj = complexity_adjusted(days)
+    addr = refresh_addressable(root, datetime.combine(first, datetime.min.time()).astimezone(), os.path.join(DATA, "addressable.json"), force=a.rebuild)
+    write(os.path.join(PUBLIC, "summary.json"), build_summary(days, acc, adj=adj, addr=addr))
     write(os.path.join(DATA, "review.json"), {"date": subject["date"], "measured_day": today["date"], "benchmark": bench, "findings": findings, "rules_declared": RULES})
     print("day", today["date"], today["status"], "| reviewed", subject["date"], "| benchmark", bench["status"])
     for x in findings:

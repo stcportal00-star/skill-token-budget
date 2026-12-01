@@ -214,5 +214,86 @@ class SummaryTests(unittest.TestCase):
         self.assertTrue(90 <= first["index"] <= 110)
 
 
+def rows_for(day_idx, n, scale, rng):
+    """n synthetic tasks: complexity strata mixed; cost = stratum base * scale * noise."""
+    out = []
+    for i in range(n):
+        f, t, pl = (i % 4) * 2, i % 2, 20 + 100 * (i % 3)
+        base = 1.0 + 3.0 * (i % 4) + 2.0 * (i % 2)
+        out.append({"c": base * scale * (1 + 0.4 * rng.random()), "p": pl, "f": f, "t": t})
+    return out
+
+
+class ComplexityTests(unittest.TestCase):
+    def days(self, n_before, n_after, scale_after, per_day=25):
+        import random
+        rng = random.Random(5)
+        out = []
+        for i in range(n_before):
+            out.append({"date": "2026-11-%02d" % (1 + i), "status": "ok", "task_rows": rows_for(i, per_day, 1.0, rng)})
+        for i in range(n_after):
+            out.append({"date": "2026-12-%02d" % (2 + i), "status": "ok", "task_rows": rows_for(i, per_day, scale_after, rng)})
+        return out
+
+    def test_not_enough_baseline_makes_no_claim(self):
+        r = daily.complexity_adjusted(self.days(4, 0, 1.0))
+        self.assertEqual(r["status"], "insufficient")
+        self.assertIn("Not enough baseline", r["text"])
+
+    def test_baseline_only_reports_what_could_be_detected(self):
+        r = daily.complexity_adjusted(self.days(20, 0, 1.0))
+        self.assertEqual(r["status"], "insufficient")
+        self.assertIn("No claim yet", r["text"])
+        d = r["detectable_reduction_pct"]
+        self.assertLessEqual(d["30_days"], d["14_days"])
+        self.assertLessEqual(d["limit_with_this_baseline"], d["30_days"])
+
+    def test_complexity_explains_variance_in_the_baseline(self):
+        r = daily.complexity_adjusted(self.days(20, 0, 1.0))
+        self.assertGreater(r["explained_share_out_of_sample"], 0.5)  # synthetic tasks are driven by complexity
+
+    def test_real_reduction_is_detected_against_same_complexity_tasks(self):
+        r = daily.complexity_adjusted(self.days(20, 12, 0.6))
+        self.assertEqual(r["status"], "lower")
+        self.assertLess(r["change_pct"], -30)
+        self.assertLess(r["ci99_pct"][1], 0)
+
+    def test_no_change_is_not_called_a_saving(self):
+        r = daily.complexity_adjusted(self.days(20, 12, 1.0))
+        self.assertEqual(r["status"], "no detectable change")
+
+    def test_a_cheaper_mix_of_tasks_is_not_a_saving(self):
+        # after-period tasks are all the CHEAP complexity class; same cost within class: the adjusted comparison must see no change
+        import random
+        rng = random.Random(9)
+        d = self.days(20, 0, 1.0)
+        for i in range(12):
+            rows = [r for r in rows_for(i, 100, 1.0, rng) if r["f"] == 0 and r["t"] == 0][:25]
+            while len(rows) < 25:
+                rows.append(dict(rows[0]))
+            d.append({"date": "2026-12-%02d" % (2 + i), "status": "ok", "task_rows": rows})
+        r = daily.complexity_adjusted(d)
+        self.assertEqual(r["status"], "no detectable change")
+
+    def test_task_rows_contain_no_text(self):
+        t = {"cost": 2.0, "text": "secret prompt about case C-1", "files": {"a.py", "b.py"}, "tests": [(1, True)]}
+        row = daily.task_rows([t])[0]
+        self.assertEqual(set(row), {"c", "p", "f", "t"})
+        self.assertNotIn("secret", json.dumps(row))
+
+    def test_summary_publishes_adjusted_block_and_addressable_without_dollars(self):
+        d = self.days(14, 0, 1.0)
+        for x in d:
+            x.update({"tasks": 25, "requests": 100, "output": 100000, "cache_read": 9000000, "fresh_input": 1000, "cache_write": 10000,
+                      "cost_usd_estimate": 100.0, "subagent_cost_share": 0.5})
+        adj = daily.complexity_adjusted(d)
+        addr = {"composition_share": {"cache_read": 0.45}, "levers_upper_bound_share": {"context_cap": 0.33}, "goal_pct": 30}
+        s = daily.build_summary(d, {"all": None, "before": None, "after": None}, adj=adj, addr=addr)
+        self.assertIn("complexity_adjusted", s)
+        self.assertEqual(s["metrics"][0]["key"], "context_per_request")
+        self.assertNotIn("$", json.dumps(s))
+        self.assertNotIn("task_rows", json.dumps(s))
+
+
 if __name__ == "__main__":
     unittest.main()

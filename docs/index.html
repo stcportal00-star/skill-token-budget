@@ -36,10 +36,17 @@ ul{padding-left:1.1rem;margin:.3rem 0}li{margin:.15rem 0}
 
 <h2>Does it work? (the owner's own data)</h2>
 <div id="verdict" class="v" role="status">Loading&hellip;</div>
+<p id="adj" class="mu"></p>
 <table id="mt" aria-describedby="mtnote"><caption class="sr">Lever metrics against the baseline</caption>
 <thead><tr><th>Metric</th><th>Weekly index (baseline 100)</th><th>Change after install</th><th>Smallest change it could detect in 14 days</th></tr></thead><tbody></tbody></table>
 <p id="mtnote" class="mu">Indexes against the owner's own baseline; no dollars, no per-day data. Observational, not a controlled test.</p>
 <p id="acc" class="mu"></p>
+
+<h2>What could cut the cost (upper bounds from the owner's own history)</h2>
+<p id="comp" class="mu"></p>
+<table id="ad"><caption class="sr">Upper bound per lever as a share of total estimated cost</caption>
+<thead><tr><th>Lever</th><th>Upper bound (share of cost)</th><th>Could reach the goal alone?</th></tr></thead><tbody></tbody></table>
+<p class="mu">Token accounting at list prices if the lever had worked perfectly where it applies. Levers overlap, so the bounds do not add, and quality is not modelled. It tells which levers are worth testing, not what a lever will save.</p>
 
 <h2>How it works</h2>
 <p>1 Goal (what to save, what must not get worse) &middot; 2 Baseline from your transcripts &middot; 3 Diagnose the measured cause &middot; 4 At most three levers &middot; 5 Re-measure: floor met or not &middot; 6 Keep cutting while quality holds. Also: subagent budgets with opt-in hooks, per-task acceptance you rate yourself, optional known-answer test.</p>
@@ -58,7 +65,7 @@ python ~/.claude/skills/token-budget/scripts/usage_report.py report --since 2026
 <h2>Honest limits</h2>
 <ul>
 <li>Savings depend on your workload; a drop from doing less work is not a saving. Cost is an estimate at list prices, not a bill.</li>
-<li>Day-to-day cost varies so much that most cost metrics cannot show a 30% change in weeks (see the last column above). Mechanism metrics are steadier but are not savings.</li>
+<li>Task cost varies enormously (a typical task is about 4 times cheaper or dearer than the next). Comparing tasks of the same complexity helps only a little, so with this baseline a 30% cut cannot be confirmed from natural work; a cut of about 40% to 50% could be seen within weeks. A cheap controlled test on matched tasks would need the owner's explicit yes.</li>
 <li>Keyword labels for corrections miss most partial rejections; the owner's own ratings are the quality measure.</li>
 <li>Sources and unverified items: <a href="https://github.com/stcportal00-star/skill-token-budget/blob/main/skills/token-budget/REFERENCES.md">REFERENCES.md</a>. No tracking, no external requests.</li>
 </ul>
@@ -83,6 +90,17 @@ fetch('data/summary.json').then(function(r){if(!r.ok)throw 0;return r.json()}).t
     var chg=m.change_pct==null?'<span class="mu">no data yet</span>':(m.change_pct>0?'+':'')+m.change_pct+'% ('+m.change_ci95_pct[0]+' to '+m.change_ci95_pct[1]+') '+esc(m.status);
     var det=m.smallest_change_detectable_in_14_days_pct==null?'?':'about '+m.smallest_change_detectable_in_14_days_pct+'%'+(m.usable_to_judge_a_30pct_change?'':' (too noisy to judge 30%)');
     return'<tr><td>'+esc(m.label)+'<br><span class="mu">'+esc(m.aim)+'</span></td><td>'+spark(m.series)+(last?'<span class="mu">'+last.index+'</span>':'')+'</td><td>'+chg+'</td><td>'+det+'</td></tr>'}).join('');
+  var ca=d.complexity_adjusted;
+  if(ca)$('adj').textContent='Complexity-adjusted (different tasks of the same size are compared; nothing is re-run): '+ca.text+' The baseline has '+ca.baseline_tasks+' tasks over '+ca.baseline_days+' days; complexity explains about '+Math.round(100*ca.explained_share_out_of_sample)+'% of the spread in task cost.';
+  var ad=d.addressable;
+  if(ad){
+    var N={context_cap:'Keep context under '+(ad.assumptions.context_cap_tokens/1000)+'k tokens',cache_breaks:'Avoid cache breaks (rewrites)',output_cut:'Shorter replies (-'+ad.assumptions.output_cut_percent+'% output)',readonly_routing:'Cheaper model for read-only subagents'};
+    var cs=ad.composition_share,pc=function(x){return Math.round(100*x)+'%'};
+    $('comp').textContent='Where the estimated cost goes: re-reading context '+pc(cs.cache_read)+', writing it to cache '+pc(cs.cache_write)+', output '+pc(cs.output)+', fresh input '+pc(cs.fresh)+'. Context size, not reply length, is the cost.';
+    $('ad').querySelector('tbody').innerHTML=Object.keys(ad.levers_upper_bound_share).sort(function(a,b){return ad.levers_upper_bound_share[b]-ad.levers_upper_bound_share[a]}).map(function(k){var v=ad.levers_upper_bound_share[k],yes=ad.levers_that_could_reach_goal_alone.indexOf(k)>=0;
+      var sens=k==='context_cap'&&ad.context_cap_sensitivity_share?'<br><span class="mu">cap 100k: '+pc(ad.context_cap_sensitivity_share.cap_100k)+', 200k: '+pc(ad.context_cap_sensitivity_share.cap_200k)+'</span>':'';
+      return'<tr><td>'+esc(N[k]||k)+sens+'</td><td>up to '+pc(v)+'</td><td>'+(yes?'yes, in principle':'no')+'</td></tr>'}).join('');
+  }
   var a=d.acceptance,p=a&&a.pooled;
   $('acc').textContent=p?'Owner-rated acceptance (1 = accepted as is, 0 = rejected): baseline '+(a.before?a.before.mean+' (95% '+a.before.ci95[0]+' to '+a.before.ci95[1]+', n='+a.before.rated+')':'n/a')+'; after install '+(a.after?a.after.mean+' (n='+a.after.rated+')':'no ratings yet')+'.':'';
 }).catch(function(){$('verdict').textContent='No published summary yet (or the page is opened as a local file).'});
