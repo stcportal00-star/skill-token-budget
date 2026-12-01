@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>token-budget: a goal-driven skill to cut Claude Code token cost</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--muted:#595959;--line:#d0d0d0;--accent:#1a5fb4;--ok:#1b6e3c;--bad:#a4262c}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--fg:#f2f2f2;--muted:#b3b3b3;--line:#444;--accent:#8ab4f8;--ok:#6fcf97;--bad:#ff8a80}}
+body{font:16px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:46rem;margin:0 auto;padding:1.5rem}
+h1{font-size:1.6rem}h2{font-size:1.15rem;margin-top:2rem}
+a{color:var(--accent)}code,pre{background:rgba(127,127,127,.15);border-radius:4px}code{padding:.1em .3em}pre{padding:.8em;overflow:auto}
+.card{border:1px solid var(--line);border-radius:8px;padding:1rem;margin:1rem 0}
+.btn{display:inline-block;min-height:44px;padding:.6rem 1rem;border:2px solid var(--accent);border-radius:6px;text-decoration:none;font-weight:600}
+textarea{width:100%;min-height:7rem;background:transparent;color:inherit;border:1px solid var(--line);border-radius:6px;font:13px monospace}
+label{display:block;font-weight:600;margin:.6rem 0 .2rem}input[type=number]{width:6rem;min-height:36px}
+#out{font-weight:600;margin-top:.8rem}.muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>token-budget</h1>
+<p>A skill for Claude Code that works from <strong>your goal</strong>: you say what to save (default: as much as possible) and what must not get worse; it measures your past usage, picks levers that match the measured cause, and re-measures to prove it worked.</p>
+
+<p><a class="btn" href="downloads/token-budget.zip">Download the skill (.zip)</a></p>
+
+<h2>Install</h2>
+<pre>unzip token-budget.zip -d ~/.claude/skills/</pre>
+<p class="muted">Then ask Claude Code: "use token-budget, goal: cut cost per task 30%".</p>
+
+<h2>1. Measure your past usage</h2>
+<pre>python ~/.claude/skills/token-budget/scripts/usage_report.py report \
+  --since 2026-11-01 --until 2026-11-15 --json baseline.json</pre>
+<p>Runs only on your machine and prints counts, never message text. Cost is an <em>estimate</em> from list prices you can edit in <code>prices.json</code>. Transcripts older than 30 days are usually deleted, so measure soon.</p>
+
+<h2>2. Check your result (stays in your browser)</h2>
+<div class="card">
+<label for="b">baseline.json</label><textarea id="b" aria-describedby="note"></textarea>
+<label for="a">after.json</label><textarea id="a"></textarea>
+<label for="g">Floor: cut cost per request by at least (%) &mdash; the aim is as much as possible</label><input id="g" type="number" value="30" min="1" max="99">
+<p><button class="btn" id="go" type="button">Compare</button></p>
+<div id="out" role="status" aria-live="polite"></div>
+<p id="note" class="muted">Nothing is uploaded. This page makes no network request with your data.</p>
+</div>
+
+<h2>3. Tell us if it worked</h2>
+<p>Feedback is how this skill gets better. Please open a short GitHub issue with your goal, your before/after numbers (no transcript text) and what was missing.</p>
+<p><a class="btn" href="https://github.com/stcportal00-star/skill-token-budget/issues/new?template=feedback.yml">Give feedback on GitHub</a></p>
+
+<h2>Honest limits</h2>
+<ul>
+<li>Savings figures depend on your workload; a drop from doing less work is not a saving.</li>
+<li>Vendor percentages without a method are listed as not verified in <a href="https://github.com/stcportal00-star/skill-token-budget/blob/main/skills/token-budget/REFERENCES.md">REFERENCES.md</a>.</li>
+</ul>
+<script>
+function pct(x,y){return (x&&y!=null)?100*(y-x)/x:null}
+document.getElementById('go').addEventListener('click',function(){
+  var out=document.getElementById('out');
+  try{
+    var b=JSON.parse(document.getElementById('b').value),a=JSON.parse(document.getElementById('a').value);
+    var g=parseFloat(document.getElementById('g').value);
+    var c=pct(b.cost_per_request_estimate,a.cost_per_request_estimate);
+    if(c===null){out.textContent='MISSING: cost per request absent in one file (unpriced model?).';out.style.color='var(--bad)';return}
+    var met=c<=-g;
+    out.textContent='Cost per request '+c.toFixed(1)+'% (estimate). Floor of -'+g+'%: '+(met?'MET (keep cutting while quality holds)':'NOT MET')+'. Check the two periods had similar work.';
+    out.style.color=met?'var(--ok)':'var(--bad)';
+  }catch(e){out.textContent='Could not read the JSON: paste the full contents of both files.';out.style.color='var(--bad)'}
+});
+</script>
+</body>
+</html>

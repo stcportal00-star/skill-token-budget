@@ -1,0 +1,35 @@
+name: Feedback
+description: Did token-budget reach your goal? Tell us what worked and what did not.
+title: "[feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste transcript text, keys, or personal data. Numbers only."
+  - type: input
+    id: goal
+    attributes:
+      label: Your goal
+      placeholder: "cut cost per task 30% without losing test pass rate"
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Goal met?
+      options: ["Met", "Partly", "Not met", "Could not measure"]
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Before / after numbers
+      description: Output of the compare command (cost per request, output tokens per request, cache hit share).
+  - type: textarea
+    id: levers
+    attributes:
+      label: Which levers did you use, and which helped?
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was missing, wrong or confusing?
