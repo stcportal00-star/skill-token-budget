@@ -31,6 +31,7 @@ Two sources disagree in scale, not in logic: 20–50 tasks is enough to see larg
 | 9 | Reliability pass^k | repeat each task k times, count all-success | Demystifying, tau-bench | **Missing** |
 | 10 | Rater reliability | re-rate a random 10 items after two weeks; weighted kappa and raw agreement (single rater, so test-retest) | judge-calibration guides | **Missing** |
 | 11 | Cross-model | run 7 on Haiku, Sonnet, Opus | Best practices checklist | **Missing** |
+| 12 | Session-summary memory, phase 1 | free offline measurement on past transcripts: key entities per session, words needed to hold them, recall of naive summaries at 150/350/700 words | **Built; 7 sessions measured** (about 430 key entities per session, 95% CI 180 to 680; at 350 words a perfect list holds about 76% of them, last-words and first-words excerpts about 5% and 1%); the local-LLM version is built but impractical on this CPU (about 9 prompt tokens/s) and NOT completed |
 
 Honest note: the skill was written before items 7 and 8 existed. The sources say to establish the baseline without the skill first. Today's before/after in real work is observational and confounded (task mix, model, my own changes). Items 7–9 need repeated model runs and therefore spend; they are not run without the owner's explicit yes.
 

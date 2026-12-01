@@ -1,0 +1,104 @@
+{
+ "compression_at_full_recall": {
+  "ci95": [
+   0.00265603290060588,
+   0.003917971947478989
+  ],
+  "mean": 0.0032651423161663058
+ },
+ "first_words_recall_150": {
+  "ci95": [
+   0.0003612706391862489,
+   0.00272108843537415
+  ],
+  "mean": 0.0014126002619444433
+ },
+ "first_words_recall_350": {
+  "ci95": [
+   0.0007323281531009057,
+   0.013123764230404069
+  ],
+  "mean": 0.005436745131159735
+ },
+ "first_words_recall_700": {
+  "ci95": [
+   0.0008938104389737959,
+   0.016453494980907573
+  ],
+  "mean": 0.00840520524247699
+ },
+ "key_entities": {
+  "ci95": [
+   180.42857142857142,
+   680.4285714285714
+  ],
+  "mean": 429.0
+ },
+ "last_words_recall_150": {
+  "ci95": [
+   0.0011691916880898303,
+   0.0330256648113791
+  ],
+  "mean": 0.0153820602843665
+ },
+ "last_words_recall_350": {
+  "ci95": [
+   0.002985331758749483,
+   0.1411518243661101
+  ],
+  "mean": 0.05265667856965265
+ },
+ "last_words_recall_700": {
+  "ci95": [
+   0.002985331758749483,
+   0.22654298082869512
+  ],
+  "mean": 0.08440837924992475
+ },
+ "local_model_speed": {
+  "measured": "2026-12-01, CPU only (no GPU), model qwen3-instruct-64k, machine under load",
+  "note": "about 4,400 prompt tokens took 506 s; a 6k-token session digest would take about 11 minutes, so an LLM summary run over many sessions is not practical here yet",
+  "prompt_tokens_per_second_approx": 9
+ },
+ "phase": "1-facts",
+ "run_date": "2026-12-01",
+ "sessions_sampled": 7,
+ "sessions_with_entities": 7,
+ "tag": "measured by deterministic code on past transcripts; entity definition is a declared heuristic; no model called; aggregates only",
+ "transcript_words": {
+  "ci95": [
+   58350.857142857145,
+   233084.57142857142
+  ],
+  "mean": 143779.14285714287
+ },
+ "upper_bound_note": "upper_bound_recall is the best any summary of that many words could do if it listed the most important entities first; it is circular by construction (same entity definition) and is a size guide, not a quality score",
+ "upper_bound_recall_150": {
+  "ci95": [
+   0.3054784570786365,
+   0.8061224489795918
+  ],
+  "mean": 0.5412035828909244
+ },
+ "upper_bound_recall_350": {
+  "ci95": [
+   0.5486488275336406,
+   0.9318812726884476
+  ],
+  "mean": 0.7628083600788235
+ },
+ "upper_bound_recall_700": {
+  "ci95": [
+   0.8686794074591386,
+   1.0
+  ],
+  "mean": 0.9475684604950375
+ },
+ "words_to_list_all": {
+  "ci95": [
+   180.42857142857142,
+   680.4285714285714
+  ],
+  "mean": 429.0
+ }
+}
