@@ -14,3 +14,26 @@
 - `/usage` and OpenTelemetry (`claude_code.token.usage`, `claude_code.cost.usage`). OFFICIAL. https://code.claude.com/docs/en/monitoring-usage
 - ccusage (third-party, not affiliated) reports daily/session/5-hour blocks with `--json`. https://github.com/ryoppippi/ccusage
 - The 4.7+ tokenizer yields ~30% more tokens for the same text: compare periods on the same model family.
+
+## Subagent regulation (added)
+- Hook events, blocking rules, `updatedInput`, `additionalContext`, subagent frontmatter (`model`, `maxTurns`, `tools`, `skills`): https://code.claude.com/docs/en/hooks.md and https://code.claude.com/docs/en/sub-agents.md (OFFICIAL, summarised by a research subagent on 2026-11-30, not re-read by hand; the docs give no worked example of rewriting `model` on an Agent call, so `downshift_model` is NOT VERIFIED end to end: test it once before relying on it).
+- SubagentStart cannot block a spawn (stderr goes to the user only); SubagentStop exit 2 keeps the agent running. No documented token-count field exists in hook input, so spend is read from transcripts (NOT VERIFIED: transcript format is undocumented, observed on real files: `agentId` on each line, sibling `agent-<id>.meta.json` with `agentType`, `spawnDepth`, `finished`).
+- `settings.json` precedence between user and project hooks: hooks merge across levels; full precedence NOT VERIFIED.
+
+## Precision benchmarks (added)
+- Design is declared, not sourced: synthetic seeded tasks (filter, needle with decoys, arithmetic) scored by set precision/recall/F1 and exact match, with a trivial all-ids baseline as falsification. Thresholds (F1 drop 0.1, error-rate rise 25% and 1.5 points, saving 10%) are declared heuristics.
+- `claude -p --output-format json --no-session-persistence --tools "" --max-budget-usd` flags exist in the installed CLI help (checked 2026-11-30); the JSON result fields read (`result`, `total_cost_usd`, `usage`) are NOT VERIFIED by a live call.
+- Transcript fields used for proxies (`tool_result.is_error`, `toolUseResult.interrupted`): observed in real files, undocumented.
+
+## Per-task precision (added)
+- Task segmentation and outcome labels are DECLARED, not sourced: a task = one real user message to the next; labels come from a multilingual keyword lexicon (EN/ES/IT) on the next message, a repair-verb opening (reopened), and the interrupt marker. Real-data check (2026-11-30): in a random sample of 30 follow-ups, nearly all were new instructions or approvals and several began with "fix", so the strict cue misses re-opens; hence the range. Label error rate NOT measured: run `tasks.py audit --grade`.
+- Wilson score interval: standard formula; the daily rule uses 99% to limit false alarms.
+- Message text is read locally for the keyword check and never stored or published.
+
+## Rated acceptance (added 2026-11-30)
+- Scale and NA rule are the owner's own rubric (declared). First sample: 24 follow-ups, 18 rated: 10 at 1, 2 at .75, 4 at .5, 2 at .25, 6 NA. 8 of the 24 could not be traced to a unique task and carry an unknown date; they count in the pooled distribution but not in before/after.
+- Keyword screen measured against these ratings: 1 flagged and truly rejected, 4 missed (recall 0.2, n=11 traceable items). A reading of the sample by the assistant disagreed with the owner on at least one item (#10), so assistant labelling is not a substitute for the owner's rating.
+- Sample size guidance (about 30 per period to see a change, about 100 for a +/-10 point interval on a proportion) is the standard normal-approximation arithmetic, not a sourced rule; check it with the printed intervals.
+
+## Benchmark method sources (added 2026-11-30)
+See `BENCHMARKS.md` at the repository root for the sourced method (Anthropic skill best practices, skill-creator, Demystifying evals, Miller error bars, tau-bench, Ziegler et al., judge-calibration guides), the status of each benchmark, and the declared decision rules.

@@ -1,0 +1,149 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+import daily  # noqa: E402
+
+
+def line(ts, rid, out=100, cr=9000, inp=10, cw=0, side=False, model="claude-sonnet-5-5"):
+    return json.dumps({"type": "assistant", "timestamp": ts.astimezone().isoformat(), "requestId": rid, "sessionId": "S-secret",
+                       "isSidechain": side, "message": {"model": model, "usage": {
+                           "input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw}}})
+
+
+class DailyTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.root = os.path.join(self.tmp, "projects", "p-private-name")
+        os.makedirs(self.root)
+        self.data = os.path.join(self.tmp, "data")
+        daily.DATA = self.data
+        daily.tk.GOLD = os.path.join(self.tmp, "no-gold.jsonl")
+        self.today = datetime.now().astimezone().date()
+
+    def write_days(self, specs):
+        rows = []
+        for back, n, kw in specs:
+            noon = datetime.combine(self.today - timedelta(days=back), datetime.min.time()).astimezone() + timedelta(hours=12)
+            rows += [line(noon + timedelta(seconds=i), "r%d-%d" % (back, i), **kw) for i in range(n)]
+        with open(os.path.join(self.root, "t.jsonl"), "w", encoding="utf8") as f:
+            f.write("\n".join(rows) + "\n")
+
+    def run_daily(self):
+        return daily.main(["--root", os.path.join(self.tmp, "projects"), "--no-push", "--days", "6"])
+
+    def test_benchmark_and_no_private_names(self):
+        self.write_days([(b, 40, {}) for b in range(2, 7)] + [(1, 40, {"cr": 100, "out": 900})])
+        self.assertEqual(self.run_daily(), 0)
+        rev = json.load(open(os.path.join(self.data, "review.json"), encoding="utf8"))
+        ids = {f["id"] for f in rev["findings"]}
+        self.assertEqual(rev["benchmark"]["status"], "ok")
+        self.assertIn("cache", ids)
+        self.assertIn("output-up", ids)
+        blob = "".join(open(p, encoding="utf8").read() for p in
+                       [os.path.join(self.data, "history.json"), os.path.join(self.data, "review.json")])
+        self.assertNotIn("S-secret", blob)
+        self.assertNotIn("p-private-name", blob)
+
+    def test_missing_history_is_reported_not_filled(self):
+        self.write_days([(1, 5, {})])
+        self.run_daily()
+        rev = json.load(open(os.path.join(self.data, "review.json"), encoding="utf8"))
+        self.assertEqual(rev["benchmark"]["status"], "MISSING")
+        hist = json.load(open(os.path.join(self.data, "history.json"), encoding="utf8"))
+        self.assertTrue(any(d["status"] == "MISSING" for d in hist["days"]))
+
+    def test_day_without_usage_is_missing(self):
+        self.write_days([(3, 5, {})])
+        self.run_daily()
+        rev = json.load(open(os.path.join(self.data, "review.json"), encoding="utf8"))
+        self.assertEqual(rev["findings"][0]["id"], "no-data")
+
+
+class ReviewRulesTest(unittest.TestCase):
+    def bench(self, cost_pct, err_today, err_recent, fp_today=0.95, fp_recent=0.95, cu_pct=0.0):
+        m = lambda today, rec, vs: {"today": today, "recent_median": rec, "baseline_median": rec, "vs_recent_pct": vs, "vs_baseline_pct": vs}  # noqa: E731
+        return {"status": "ok", "metrics": {
+            "cost_per_request_estimate": m(0.1, 0.1, cost_pct), "cache_hit_share": m(0.97, 0.97, 0.0),
+            "output_per_request": m(500, 500, 0.0), "tool_error_rate": m(err_today, err_recent, 0.0),
+            "first_pass_lower": m(fp_today, fp_recent, 0.0), "cost_per_uncorrected_task": m(3.0, 3.0, cu_pct)}}
+
+    today = {"status": "ok", "date": "2026-11-20", "requests": 100, "unpriced_requests": 0, "sidechain_share": 0.1, "tasks_followed": 25}
+
+    def ids(self, b):
+        return {f["id"] for f in daily.review(self.today, b)}
+
+    def test_false_saving_flagged_when_cost_falls_but_errors_rise(self):
+        self.assertIn("false-saving", self.ids(self.bench(-30.0, 0.08, 0.03)))
+
+    def test_real_saving_not_flagged_when_errors_flat(self):
+        self.assertNotIn("false-saving", self.ids(self.bench(-30.0, 0.031, 0.03)))
+
+    def test_first_pass_drop_makes_cost_cut_a_false_saving(self):
+        self.today = dict(self.today, tasks_followed=80)
+        ids = self.ids(self.bench(-30.0, 0.03, 0.03, fp_today=0.70, fp_recent=0.95))
+        self.assertIn("first-pass-down", ids)
+        self.assertIn("false-saving", ids)
+
+    def test_small_sample_drop_is_noise_not_a_false_saving(self):
+        self.today = dict(self.today, tasks_followed=12)
+        ids = self.ids(self.bench(-30.0, 0.03, 0.03, fp_today=0.83, fp_recent=0.96))  # 12 tasks: the interval still reaches the median
+        self.assertIn("first-pass-noise", ids)
+        self.assertNotIn("false-saving", ids)
+
+    def test_cost_per_task_rising_despite_cheaper_requests(self):
+        self.assertIn("task-cost-up", self.ids(self.bench(-30.0, 0.03, 0.03, cu_pct=40.0)))
+
+    def test_few_followed_tasks_raise_no_precision_finding(self):
+        self.today = dict(self.today, tasks_followed=3)
+        ids = self.ids(self.bench(-30.0, 0.03, 0.03, fp_today=0.3, fp_recent=0.95))
+        self.assertIn("few-tasks", ids)
+        self.assertNotIn("first-pass-down", ids)
+
+    def test_precision_drop_and_missing_history(self):
+        self.assertEqual(daily.precision_findings([]), [])
+        h = [{"set_f1": 0.95, "n_tasks": 40}, {"set_f1": 0.70, "n_tasks": 40}]
+        self.assertEqual(daily.precision_findings(h)[0]["id"], "precision-drop")
+
+
+class AcceptanceTest(unittest.TestCase):
+    def gold(self, before, after):
+        g = {}
+        for i, sc in enumerate(before):
+            g["b%d" % i] = {"key": "b%d" % i, "score": sc, "day": "2026-11-20"}
+        for i, sc in enumerate(after):
+            g["a%d" % i] = {"key": "a%d" % i, "score": sc, "day": "2026-12-05"}
+        return g
+
+    def test_few_after_ratings_ask_for_more_and_claim_no_change(self):
+        acc = daily.acceptance(self.gold([1.0] * 40, [0.5] * 5))
+        ids = {f["id"] for f in daily.acceptance_findings(acc)}
+        self.assertIn("rate-more", ids)
+        self.assertNotIn("acceptance-down", ids)
+
+    def test_clear_drop_after_enough_ratings_is_flagged(self):
+        acc = daily.acceptance(self.gold([1.0] * 40, [0.5] * 40))
+        ids = {f["id"] for f in daily.acceptance_findings(acc)}
+        self.assertIn("acceptance-down", ids)
+
+    def test_install_day_and_unknown_days_are_left_out(self):
+        g = self.gold([1.0] * 3, [1.0] * 3)
+        g["x"] = {"key": "x", "score": 0.0, "day": "unknown"}
+        g["y"] = {"key": "y", "score": 0.0, "day": daily.INSTALL_DAY}
+        acc = daily.acceptance(g)
+        self.assertEqual(acc["unknown_day"], 1)
+        self.assertEqual(acc["before"]["rated"], 3)
+        self.assertEqual(acc["after"]["rated"], 3)
+
+    def test_published_aggregate_has_no_keys_or_text(self):
+        blob = json.dumps(daily.acceptance(self.gold([1.0] * 3, [0.75] * 3)))
+        self.assertNotIn('"key"', blob)
+
+
+if __name__ == "__main__":
+    unittest.main()

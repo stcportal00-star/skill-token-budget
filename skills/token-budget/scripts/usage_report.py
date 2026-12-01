@@ -62,6 +62,7 @@ def iter_requests(root, since=None, until=None, project=None):
                     "ts": ts, "model": m.get("model") or "MISSING",
                     "session": d.get("sessionId") or os.path.basename(path),
                     "sidechain": bool(d.get("isSidechain")),
+                    "agent": d.get("agentId"), "path": path,
                     "in": u.get("input_tokens", 0) or 0,
                     "out": u.get("output_tokens", 0) or 0,
                     "cr": u.get("cache_read_input_tokens", 0) or 0,

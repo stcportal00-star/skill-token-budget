@@ -21,3 +21,40 @@ python -m unittest discover tests
 python tools/build.py            # builds the zip; --owner NAME fills links
 ```
 Licence: MIT (see `LICENSE`).
+
+## Daily benchmark (publisher's own results)
+
+`tools/daily.py` measures the previous local day from Claude Code transcripts, backfills gaps (up to 30 days),
+compares with the first-week baseline and the recent median, applies a few declared rules to suggest improvements,
+and writes `docs/data/` (counts and estimated cost only: no message text, project names or session ids).
+`tools/run_daily.ps1` wraps it for a Windows scheduled task; `--no-push` writes files without publishing.
+Thresholds in `RULES` are declared heuristics, not sourced values. Days with fewer than 30 requests raise no cost finding.
+
+## Subagent regulation
+
+`skills/token-budget/scripts/agents.py` reports spend per subagent type and run, derives a budget policy from your own
+history (p90, needs 10+ runs per type), and ships opt-in hooks: a PreToolUse guard on `Agent` (warn, or deny in `block`
+mode), a SubagentStart note giving each agent its budget and a `self` command to check its own spend, and a SubagentStop
+ledger. `install-hooks` only prints the settings snippet. Hooks fail open. Limits act at launch: a running agent cannot be
+stopped by a hook, only advised.
+
+## Precision of your real work (no extra spend)
+
+Tokens alone can mislead, so each day's work is scored from the transcripts already on disk. `tasks.py` splits the log into
+tasks (one real message plus what followed) and records whether the next message corrected or re-opened it, whether tests
+passed after the last edit, retries, and cost per uncorrected task. The first-pass rate is reported as a range with Wilson
+intervals, because no complaint is not proof of correctness; `tasks.py audit` lets you grade a sample to measure how wrong the
+keyword labels are. `quality.py` adds free proxies (tool errors, re-edits). `precision.py` is an optional known-answer
+benchmark that spends tokens and runs only with `--yes-spend`. The daily review compares each day with the recent median and
+raises a "false saving" only when the precision drop is statistically solid.
+
+### Rated acceptance (the measure that counts)
+
+The keyword labels only screen. The owner rates a random sample of follow-ups on a 5-step scale (1, .75, .5, .25, 0, or NA when
+the reply says nothing about quality); `tasks.py degrees` reports the distribution, the mean with a bootstrap interval, and the
+change before vs after the skill. Ratings stay private on the machine (task keys and scores only); only aggregates are
+published to `docs/data/acceptance.json`.
+
+## Benchmarks
+
+See [BENCHMARKS.md](BENCHMARKS.md): the sourced method, what is measured today, and what is still missing.

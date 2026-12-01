@@ -38,6 +38,31 @@ Choose at most three levers. A lever with no measured symptom behind it is out.
 - Never trade away verification to save tokens. If a lever risks quality, test it on one task first.
 - Compressed "caveman" notes and image archives are optional and risky: measure recall on a sample (can the agent still find ids, hashes, numbers?) before adopting; never use them for text that is edited, grepped or copied into code.
 
+## 4b. Subagents: see them, then regulate them
+When the diagnosis points at subagents (high sidechain share, many runs, a few costly runs), use `scripts/agents.py`. Counts and estimated cost only.
+```
+python scripts/agents.py report  --since <date>              # spend by agent type; costliest runs
+python scripts/agents.py suggest --since <date> --out ~/.claude/token-budget/policy.json   # limits derived from the user's own p90, mode "warn"
+python scripts/agents.py check   --session <id> --type Explore                 # inside budget?
+python scripts/agents.py self    --session <id> --agent <agentId>              # a running agent checks its own spend
+python scripts/agents.py install-hooks                                         # prints the settings snippet; changes nothing
+```
+- **Regulate in this order:** (1) warn only; (2) per-run brief discipline (one narrow task, bounded result); (3) `downshift_model` for simple types (opt-in); (4) `mode: block` only if the user asks. Hooks are persistent config: never merge the snippet into settings without the user's explicit yes, and say what it will do.
+- **Hooks (documented, see `REFERENCES.md`):** PreToolUse on `Agent` can deny or add context; SubagentStart adds the run's budget and the `self` command to the agent's context; SubagentStop records the run and flags overruns. A hook cannot stop a running agent's spend, only deny a spawn or advise: so the limits act at launch, and the agent's own `self` check is advice it may follow. Hooks fail open: an error never blocks work.
+- **When you are a subagent** and `self` is offered in your context: check it at natural pauses; if "Near budget" finish the step and return a short result; if "OVER" stop and return what you have, naming what is left undone.
+- Limits are derived from history (p90 of past runs, needs 10+ runs per type, else MISSING) or set by the user. Never invent a cap.
+
+## 4c. Precision of the real work (no extra spend)
+A saving that lowers quality is not a saving. Measure precision on what the user actually does every day, from the transcripts already on disk:
+- `python scripts/tasks.py report --since <date>`: a TASK is one real message of the user plus everything done until their next real message. Per day: tasks, how many were followed by a clear correction or interruption, how many were re-opened with a repair verb ("fix...", "arregla...", "correggi..."), the share of edit-tasks whose last test run after the last edit passed, retries, and **cost per uncorrected task** (tokens and precision in one number).
+- **The keyword labels are a weak screen.** Checked against the owner's own ratings (18 rated items), they caught 1 of 5 real rejections on the items still traceable (precision 1/1, recall 0.2, tiny sample). Partial rejections ("really ugly... add animation", "many sections feel overwhelmed") use no trigger words. So the keyword first-pass range is a trend hint only.
+- **The measure that counts is the owner's rating, by degree.** `python scripts/tasks.py rate --since <date> --n 24` shows a random sample (what the AI ended with, how the owner replied); the owner rates each: 1 accepted as is, .75 minor issue, .5 partly right, .25 mostly rejected, 0 rejected, NA the reply says nothing about quality. Save `{"1":0.75,"2":"NA"}` and run `tasks.py gold --sheet <sheet> --ratings <file>`. Ratings are stored privately (keys and scores, never text) in `~/.claude/token-budget/gold.jsonl`.
+- `python scripts/tasks.py degrees --install-day <date>`: distribution by degree, mean with a bootstrap interval, full-acceptance and mostly-rejected rates, and the change before vs after the skill with an interval. NA is excluded from the denominator. Need roughly 30 rated items per period to see a change and about 100 for a +/-10 point interval; below that it is an anecdote.
+- `python scripts/tasks.py calibrate --since <date>` measures the keyword screen against the ratings, so its blind spots are known, not assumed.
+- `python scripts/quality.py --since <date>`: free proxies (tool error rate, re-edited files, test failures). Hints only.
+- **Optional, costs tokens, only with the user's yes:** `scripts/precision.py` is a known-answer benchmark on synthetic tasks (filter, needle with decoys, arithmetic). Use it when the real-work signal is too sparse to judge a lever, never as a default.
+- The daily review asks for more ratings until there are enough, flags a drop in rated acceptance only when its 95% interval is wholly below zero, and raises the keyword-based cost/first-pass findings with an explicit weak-signal warning. Declared thresholds.
+
 ## 5. Re-measure and judge honestly
 ```
 python scripts/usage_report.py report --since <after-start> --json after.json

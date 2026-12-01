@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Daily token benchmark: measure, compare with past days, review, publish. Stdlib only.
+
+  python tools/daily.py                 # measure yesterday (local time) + backfill missing days, write docs/data, commit, push
+  python tools/daily.py --no-push       # write files only
+  python tools/daily.py --days 30       # how far back to backfill on the first run (default 30)
+
+Publishes COUNTS and an estimated cost only: no message text, no project names, no session ids.
+Output (all under docs/data/): days/YYYY-MM-DD.json, history.json, review.json.
+
+Tags: measured = token counts from your transcripts; estimate = cost from declared prices (prices.json);
+declared = the thresholds in RULES below (heuristics, not sourced). Missing data is written as MISSING, never filled.
+"""
+import argparse
+import glob
+import json
+import os
+import statistics
+import subprocess
+import sys
+from datetime import datetime, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "skills", "token-budget", "scripts"))
+import usage_report as ur  # noqa: E402
+import agents as ag  # noqa: E402
+import quality as ql  # noqa: E402
+import tasks as tk  # noqa: E402
+
+DATA = os.path.join(REPO, "docs", "data")
+# declared thresholds (heuristics: tune them from your own history)
+RULES = {"cost_up_pct": 20, "cache_floor": 0.85, "cache_drop_pts": 5, "sidechain_share": 0.5, "output_up_pct": 25, "min_prior_days": 3, "min_requests": 30, "error_up_rel_pct": 25, "error_up_abs_pts": 1.5, "saving_pct": 10, "f1_drop": 0.1, "firstpass_drop": 0.10, "min_followed": 10}
+METRICS = ("cost_per_request_estimate", "cache_hit_share", "output_per_request", "tool_error_rate", "first_pass_lower", "cost_per_uncorrected_task")
+
+
+def local_day(d):
+    start = datetime.combine(d, datetime.min.time()).astimezone()
+    return start, start + timedelta(days=1)
+
+
+def record_for(d, reqs, prices, qual=None, tasks=None):
+    rec = {"date": d.isoformat(), "tz": local_day(d)[0].strftime("%z")}
+    if not reqs:
+        rec["status"] = "MISSING"
+        rec["reason"] = "no usage lines for this day (no work, or transcripts already deleted)"
+        return rec
+    s = ur.summarize(reqs, prices)
+    t = s["totals"]
+    n = t["requests"]
+    rec.update({
+        "status": "ok",
+        "requests": int(n),
+        "fresh_input": int(t["in"]), "cache_read": int(t["cr"]), "cache_write": int(t["cw"]), "output": int(t["out"]),
+        "cache_hit_share": s["cache_hit_share"],
+        "output_per_request": t["out"] / n,
+        "sidechain_share": t["sidechain_requests"] / n,
+        "unpriced_requests": int(t.get("unpriced_requests", 0)),
+        "cost_usd_estimate": t.get("cost_usd_estimate", 0.0),
+        "cost_per_request_estimate": s["cost_per_request_estimate"],
+        "subagent_runs": len(ag.group_runs(reqs, prices)),
+        "subagent_cost_share": (sum(ur.cost(r, prices) or 0 for r in reqs if r["agent"]) / s["totals"]["cost_usd_estimate"]) if s["totals"].get("cost_usd_estimate") else None,
+        "tag": "measured: token counts; estimate: cost from declared list prices",
+    })
+    if qual:  # quality PROXIES (see quality.py): not precision
+        n_t = qual["test_runs"]
+        rec.update({"tool_calls": qual["tool_calls"], "tool_error_rate": qual["tool_error_rate"], "rework_ratio": qual["rework_ratio"],
+                    "test_runs": n_t, "test_failure_rate": (qual["test_failures"] / n_t) if n_t else None, "interrupted": qual["interrupted"]})
+    if tasks:  # per-task outcomes of the work actually done (tasks.py): first-pass precision proxy, no extra spend
+        ts = tk.summarize(tasks)
+        rec.update({"tasks": ts["tasks"], "tasks_followed": ts["followed"], "tasks_corrected": ts["corrected"], "tasks_reopened": ts["reopened"],
+                    "first_pass_lower": ts["no_correction_lower"], "first_pass_upper": ts["no_correction_upper"],
+                    "verified_rate": ts["verified_rate"], "retries_per_task": ts["retries_per_task"],
+                    "cost_per_task": ts["cost_per_task"], "cost_per_uncorrected_task": ts["cost_per_uncorrected_task"]})
+    return rec
+
+
+def measure_range(first, last, root, prices, only):
+    """One pass over the transcripts, then group by local day. only = set of ISO dates to build."""
+    since = local_day(first)[0]
+    until = local_day(last)[1]
+    groups = {}
+    for r in ur.iter_requests(root, since, until):
+        groups.setdefault(r["ts"].astimezone().date().isoformat(), []).append(r)
+    qual = ql.scan(root, since, until)
+    by_day_tasks = {}
+    for t in tk.collect(root, since, until):
+        by_day_tasks.setdefault(tk.day_of(t), []).append(t)
+    out = {}
+    d = first
+    while d <= last:
+        if d.isoformat() in only:
+            out[d.isoformat()] = record_for(d, groups.get(d.isoformat(), []), prices, qual.get(d.isoformat()), by_day_tasks.get(d.isoformat()))
+        d += timedelta(days=1)
+    return out
+
+
+def load_days():
+    out = {}
+    for p in glob.glob(os.path.join(DATA, "days", "*.json")):
+        with open(p, encoding="utf8") as f:
+            d = json.load(f)
+        out[d["date"]] = d
+    return out
+
+
+def pct(base, now):
+    return None if not base or now is None else 100.0 * (now - base) / base
+
+
+def benchmark(days, today):
+    ok = [d for d in days if d["status"] == "ok"]
+    prior = [d for d in ok if d["date"] < today["date"]]
+    res = {"date": today["date"], "metrics": {}}
+    if today["status"] != "ok":
+        res["status"] = "MISSING"
+        res["reason"] = "no usage measured for the day itself"
+        return res
+    if len(prior) < RULES["min_prior_days"]:
+        res["status"] = "MISSING"
+        res["reason"] = "need at least %d earlier days with data, have %d" % (RULES["min_prior_days"], len(prior))
+        return res
+    base = prior[:7]
+    ref = prior[-7:]
+    res["status"] = "ok"
+    res["baseline_days"] = [d["date"] for d in base]
+    res["reference_days"] = [d["date"] for d in ref]
+    for m in METRICS:
+        now = today.get(m)
+        b = [d[m] for d in base if d.get(m) is not None]
+        r = [d[m] for d in ref if d.get(m) is not None]
+        bm, rm = (statistics.median(b) if b else None), (statistics.median(r) if r else None)
+        res["metrics"][m] = {"today": now, "baseline_median": bm, "recent_median": rm,
+                             "vs_baseline_pct": pct(bm, now), "vs_recent_pct": pct(rm, now)}
+    res["requests_vs_recent_pct"] = pct(statistics.median([d["requests"] for d in ref]), today["requests"])
+    return res
+
+
+def review(today, bench):
+    f = []
+
+    def add(sev, key, msg):
+        f.append({"severity": sev, "id": key, "finding": msg})
+
+    if today["status"] != "ok":
+        add("LOW", "no-data", "MISSING: no usage measured for %s. Nothing is inferred for this day." % today["date"])
+        return f
+    if today["unpriced_requests"]:
+        add("MEDIUM", "unpriced", "%d requests used a model with no price in prices.json: cost is MISSING for them. Add the price (verify it first)." % today["unpriced_requests"])
+    if bench["status"] != "ok":
+        add("LOW", "no-history", "MISSING: " + bench["reason"] + ". Benchmarks start once there is history.")
+    elif today["requests"] < RULES["min_requests"]:
+        add("LOW", "small-sample", "Only %d requests today (declared minimum %d): per-request averages are noisy, so no cost or output finding is raised." % (today["requests"], RULES["min_requests"]))
+    else:
+        m = bench["metrics"]
+        c = m["cost_per_request_estimate"]["vs_recent_pct"]
+        if c is not None and c > RULES["cost_up_pct"]:
+            add("HIGH", "cost-up", "Cost per request is %.0f%% above the recent median (declared threshold %d%%). Check the next three findings for the cause; workload mix may also explain it." % (c, RULES["cost_up_pct"]))
+        ch = m["cache_hit_share"]
+        if ch["today"] is not None and ch["recent_median"] is not None:
+            drop = 100 * (ch["recent_median"] - ch["today"])
+            if ch["today"] < RULES["cache_floor"] or drop > RULES["cache_drop_pts"]:
+                add("HIGH" if drop > RULES["cache_drop_pts"] else "MEDIUM", "cache",
+                    "Cache hit share %.1f%% (recent median %.1f%%). Look for cache breaks: system prompt or tools edited mid-session, idle gaps longer than the cache lifetime, many short fresh sessions." % (100 * ch["today"], 100 * ch["recent_median"]))
+        e = m["tool_error_rate"]
+        e_up = None
+        if e["today"] is not None and e["recent_median"] is not None:
+            e_up = (e["today"] - e["recent_median"]) * 100
+            if e["recent_median"] and e_up > RULES["error_up_abs_pts"] and 100 * (e["today"] - e["recent_median"]) / e["recent_median"] > RULES["error_up_rel_pct"]:
+                add("MEDIUM", "errors-up", "Tool error rate %.1f%% vs recent median %.1f%% (+%.1f pts). More failed calls usually means rework; check the failing tools." % (100 * e["today"], 100 * e["recent_median"], e_up))
+                if c is not None and c < -RULES["saving_pct"]:
+                    add("HIGH", "false-saving", "Cost per request fell %.0f%% but the tool error rate rose: this saving may not be real. Check precision before keeping the change." % -c)
+        fp = m["first_pass_lower"]
+        if today.get("tasks_followed", 0) >= RULES["min_followed"] and fp["today"] is not None and fp["recent_median"] is not None:
+            drop = fp["recent_median"] - fp["today"]
+            n_f = today["tasks_followed"]
+            hi = tk.wilson(round(fp["today"] * n_f), n_f, z=2.58)[1]  # 99% interval: stricter, to avoid false alarms
+            if drop > RULES["firstpass_drop"]:
+                if hi is not None and hi < fp["recent_median"]:  # the whole 95% interval sits below the recent median: not just noise
+                    add("HIGH", "first-pass-down", "First-pass rate fell to %.0f%% from a recent median of %.0f%% (%d tasks followed; 99%% interval tops out at %.0f%%, so this is unlikely to be noise). More of today's work needed a second go." % (100 * fp["today"], 100 * fp["recent_median"], n_f, 100 * hi))
+                    if c is not None and c < -RULES["saving_pct"]:
+                        add("HIGH", "false-saving", "Cost per request fell %.0f%% but first-pass precision also fell: the saving is probably paid for in rework." % -c)
+                else:
+                    add("LOW", "first-pass-noise", "First-pass rate is %.0f%% vs a recent median of %.0f%%, but with only %d tasks the 99%% interval reaches %.0f%%: within noise, not flagged as a drop." % (100 * fp["today"], 100 * fp["recent_median"], n_f, 100 * (hi or 0)))
+        elif today.get("tasks_followed", 0) < RULES["min_followed"]:
+            add("LOW", "few-tasks", "Only %d tasks with a follow-up today (declared minimum %d): first-pass numbers are noise, no precision finding raised." % (today.get("tasks_followed", 0), RULES["min_followed"]))
+        cu = m["cost_per_uncorrected_task"]["vs_recent_pct"]
+        if cu is not None and c is not None and c < -RULES["saving_pct"] and cu > RULES["saving_pct"]:
+            add("MEDIUM", "task-cost-up", "Cost per request fell %.0f%% but cost per uncorrected task rose %.0f%%: more requests or more rework per finished task. The per-request saving did not reach the work." % (-c, cu))
+        o = m["output_per_request"]["vs_recent_pct"]
+        if o is not None and o > RULES["output_up_pct"]:
+            add("MEDIUM", "output-up", "Output per request is %.0f%% above the recent median. Output tokens cost several times input: look for long replies, repeated file dumps, verbose reports." % o)
+    if today["sidechain_share"] > RULES["sidechain_share"]:
+        add("MEDIUM", "subagents", "%.0f%% of requests came from subagents (%s runs, %s of estimated cost). Run agents.py report to see which types, then agents.py suggest for a budget." % (100 * today["sidechain_share"], today.get("subagent_runs", "MISSING"), ("%.0f%%" % (100 * today["subagent_cost_share"])) if today.get("subagent_cost_share") is not None else "MISSING"))
+    if not f:
+        add("NIT", "none", "No rule fired today. The rules are heuristics with declared thresholds; this is not proof that nothing can be improved. Keep cutting while quality holds.")
+    return f
+
+
+def precision_history():
+    """Known-answer benchmark runs saved by `precision.py run --out docs/data/precision/YYYY-MM-DD[-variant].json`."""
+    out = []
+    for p in sorted(glob.glob(os.path.join(DATA, "precision", "*.json"))):
+        try:
+            with open(p, encoding="utf8") as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            continue
+        out.append({"file": os.path.basename(p), "variant": r.get("variant"), "model": r.get("model"), "n_tasks": r.get("n_tasks"),
+                    "set_f1": (r.get("set_tasks") or {}).get("f1"), "arith_accuracy": (r.get("arith_accuracy") or {}).get("value"),
+                    "parse_failure_rate": r.get("parse_failure_rate"), "null_f1": r.get("null_baseline_all_ids_f1"), "cost_usd": r.get("cost_usd_total")})
+    return out
+
+
+def precision_findings(hist):
+    f = []
+    if not hist:  # optional instrument (costs tokens): its absence is not a finding; per-task precision is the daily measure
+        return []
+    last = hist[-1]
+    if len(hist) >= 2 and None not in (last["set_f1"], hist[-2]["set_f1"]) and hist[-2]["set_f1"] - last["set_f1"] > RULES["f1_drop"]:
+        f.append({"severity": "HIGH", "id": "precision-drop", "finding": "Set F1 fell from %.2f to %.2f between the last two precision runs (declared threshold %.2f). Treat recent token cuts as unproven." % (hist[-2]["set_f1"], last["set_f1"], RULES["f1_drop"])})
+    if last["n_tasks"] is not None and last["n_tasks"] < 30:
+        f.append({"severity": "LOW", "id": "precision-small", "finding": "Last precision run had only %d tasks: differences under ~0.1 F1 are noise." % last["n_tasks"]})
+    return f
+
+
+INSTALL_DAY = "2026-11-30"  # declared: the day the skill went live; that day is excluded from before/after
+MIN_RATED = 30              # declared: rated items per period before a before/after change is believed
+
+
+def acceptance(gold=None):
+    """Aggregates of the owner's own ratings (1 / .75 / .5 / .25 / 0, NA excluded). No keys, no text: safe to publish."""
+    gold = tk.load_gold() if gold is None else gold
+    rows = [dict(r, day=r.get("day") or "unknown") for r in gold.values()]
+    dated = [r for r in rows if len(r["day"]) == 10]
+    before = [r for r in dated if r["day"] < INSTALL_DAY]
+    after = [r for r in dated if r["day"] > INSTALL_DAY]
+    out = {"note": "owner-rated acceptance of the AI's work, judged from the owner's next message; NA = says nothing about quality",
+           "scale": "1 accepted | .75 minor issue | .5 partly | .25 mostly rejected | 0 rejected", "install_day": INSTALL_DAY,
+           "all": tk.degrees(rows) if rows else None, "before": tk.degrees(before) if before else None,
+           "after": tk.degrees(after) if after else None, "unknown_day": len(rows) - len(dated), "min_rated_per_period": MIN_RATED}
+    if before and after:
+        lo, hi = tk.cluster_diff_ci(before, after)
+        sb = [r["score"] for r in before if r["score"] != "NA"]
+        sa = [r["score"] for r in after if r["score"] != "NA"]
+        if sb and sa and lo is not None:
+            out["change_in_mean"] = {"value": sum(sa) / len(sa) - sum(sb) / len(sb), "ci95": [lo, hi], "method": "bootstrap over sessions"}
+    return out
+
+
+def acceptance_findings(acc):
+    f = []
+    a = acc["after"]
+    n_after = a["rated"] if a else 0
+    if n_after < MIN_RATED:
+        f.append({"severity": "LOW", "id": "rate-more", "finding": "Only %d rated follow-ups since the skill went live (need about %d per period to see a change; about 100 for a +/-10 point interval). Run `tasks.py rate` and rate the next sample." % (n_after, MIN_RATED)})
+    ch = acc.get("change_in_mean")
+    if ch and n_after >= MIN_RATED and acc["before"] and acc["before"]["rated"] >= MIN_RATED:
+        if ch["ci95"][1] < 0:
+            f.append({"severity": "HIGH", "id": "acceptance-down", "finding": "Your rated acceptance fell by %.2f points (95%% interval %.2f to %.2f) since the skill went live. Treat the token cuts as costing quality." % (-ch["value"], -ch["ci95"][1], -ch["ci95"][0])})
+        elif ch["ci95"][0] > 0:
+            f.append({"severity": "NIT", "id": "acceptance-up", "finding": "Your rated acceptance rose by %.2f points (95%% interval %.2f to %.2f) since the skill went live." % (ch["value"], ch["ci95"][0], ch["ci95"][1])})
+    return f
+
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf8", newline="\n") as fh:
+        json.dump(obj, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", REPO] + list(args), capture_output=True, text=True)
+
+
+def publish(date):
+    git("add", "docs/data")
+    if git("diff", "--cached", "--quiet").returncode == 0:
+        print("nothing new to publish")
+        return 0
+    r = git("commit", "-m", "Daily token benchmark %s\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" % date)
+    if r.returncode:
+        print("commit failed:", r.stderr.strip())
+        return 1
+    r = git("push")
+    if r.returncode:
+        print("push failed (results are committed locally):", r.stderr.strip())
+        return 1
+    print("published", date)
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", default="~/.claude/projects")
+    ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--date", help="measure this local day (YYYY-MM-DD) instead of yesterday")
+    ap.add_argument("--no-push", action="store_true")
+    a = ap.parse_args(argv)
+    root = os.path.expanduser(a.root)
+    prices = ur.load_prices()
+    target = datetime.strptime(a.date, "%Y-%m-%d").date() if a.date else datetime.now().astimezone().date() - timedelta(days=1)
+    have = load_days()
+    first = target - timedelta(days=a.days)
+    want = set()
+    d = first
+    while d <= target:  # fill gaps; MISSING days are recorded too so they are not rescanned forever
+        if d.isoformat() not in have or d == target:
+            want.add(d.isoformat())
+        d += timedelta(days=1)
+    for key, rec in measure_range(first, target, root, prices, want).items():
+        write(os.path.join(DATA, "days", key + ".json"), rec)
+        have[key] = rec
+    days = [have[k] for k in sorted(have)]
+    today = have[target.isoformat()]
+    subject = today
+    if today["status"] != "ok":  # yesterday had no work: review the latest day that has data, and say so
+        okd = [x for x in days if x["status"] == "ok"]
+        subject = okd[-1] if okd else today
+    bench = benchmark(days, subject)
+    findings = review(subject, bench)
+    phist = precision_history()
+    findings += precision_findings(phist)
+    for x in findings:  # the keyword screen is a weak signal: say so wherever it drives a finding
+        if x["id"] in ("first-pass-down", "first-pass-noise", "false-saving", "task-cost-up"):
+            x["finding"] += " (Keyword screen: against the owner's ratings it caught about 1 in 5 rejections on a small sample, so trust acceptance.json over this number.)"
+    acc = acceptance()
+    if acc["all"]:
+        findings += acceptance_findings(acc)
+        write(os.path.join(DATA, "acceptance.json"), acc)
+    if subject is not today:
+        findings.insert(0, {"severity": "LOW", "id": "no-data", "finding": "MISSING: no usage measured for %s. Reviewing the latest day with data (%s) instead." % (today["date"], subject["date"])})
+    write(os.path.join(DATA, "history.json"), {
+        "note": "counts and estimated cost only; cost uses declared list prices, not your bill",
+        "days": [{k: v for k, v in x.items() if k != "tag"} for x in days]})
+    write(os.path.join(DATA, "precision.json"), {"note": "known-answer benchmark runs; quality proxies in history.json are NOT precision", "runs": phist})
+    write(os.path.join(DATA, "review.json"), {"date": subject["date"], "measured_day": today["date"], "benchmark": bench, "findings": findings, "rules_declared": RULES})
+    print("day", today["date"], today["status"], "| reviewed", subject["date"], "| benchmark", bench["status"])
+    for x in findings:
+        print("  [%s] %s" % (x["severity"], x["finding"]))
+    return 0 if a.no_push else publish(today["date"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
