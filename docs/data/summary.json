@@ -61,7 +61,7 @@
   "reading": "Upper bounds per lever at list prices; levers overlap, so they do not add. A lever under the goal alone cannot reach it alone."
  },
  "after": {
-  "days": 1
+  "days": 2
  },
  "baseline": {
   "days": 19,
@@ -70,8 +70,8 @@
  },
  "caution": "Cost uses declared list prices and is an estimate, not a bill. A lever moving is not proof of a saving; the saving is judged only where the noise allows.",
  "complexity_adjusted": {
-  "after_days": 1,
-  "after_tasks": 15,
+  "after_days": 2,
+  "after_tasks": 16,
   "baseline_days": 18,
   "baseline_tasks": 402,
   "decision_interval": "99% (looked at daily)",
@@ -90,7 +90,7 @@
   "residual_sd_log": 1.43,
   "status": "insufficient",
   "tasks_per_day": 22.3,
-  "text": "No claim yet: 15 tasks over 1 days since the skill went live (need 200 tasks and 10 days). With the current baseline a cut of about 52% could be seen after 14 days, 46% after 30, and no cut smaller than about 38% however long we wait, because the baseline is small."
+  "text": "No claim yet: 16 tasks over 2 days since the skill went live (need 200 tasks and 10 days). With the current baseline a cut of about 52% could be seen after 14 days, 46% after 30, and no cut smaller than about 38% however long we wait, because the baseline is small."
  },
  "install_day": "2026-11-30",
  "metrics": [
@@ -132,6 +132,11 @@
      "days": 2,
      "index": 157.8,
      "week": "2026-11-30"
+    },
+    {
+     "days": 1,
+     "index": 335.3,
+     "week": "2026-12-07"
     }
    ],
    "smallest_change_detectable_in_14_days_pct": 33,
@@ -176,6 +181,11 @@
      "days": 2,
      "index": 127.0,
      "week": "2026-11-30"
+    },
+    {
+     "days": 1,
+     "index": 120.1,
+     "week": "2026-12-07"
     }
    ],
    "smallest_change_detectable_in_14_days_pct": 30,
@@ -220,6 +230,11 @@
      "days": 2,
      "index": 100.1,
      "week": "2026-11-30"
+    },
+    {
+     "days": 1,
+     "index": 81.9,
+     "week": "2026-12-07"
     }
    ],
    "smallest_change_detectable_in_14_days_pct": 10,
@@ -264,6 +279,11 @@
      "days": 2,
      "index": 3.4,
      "week": "2026-11-30"
+    },
+    {
+     "days": 1,
+     "index": 0.0,
+     "week": "2026-12-07"
     }
    ],
    "smallest_change_detectable_in_14_days_pct": 91,
@@ -308,6 +328,11 @@
      "days": 2,
      "index": 13.8,
      "week": "2026-11-30"
+    },
+    {
+     "days": 1,
+     "index": 75.3,
+     "week": "2026-12-07"
     }
    ],
    "smallest_change_detectable_in_14_days_pct": 136,
@@ -320,6 +345,6 @@
   "measurement_limits": "Usable to judge a 30% change in 14 days: Cache hit share. Too noisy for that (the baseline varies too much day to day): Input context per request, Output tokens per request, Subagent share of cost, Cost per task (estimate).",
   "needed": "at least 14 days with data after the install day (excluded) and 30 rated follow-ups after it",
   "status": "insufficient",
-  "text": "No claim yet: 1 of 14 days with data since the skill went live. This is a baseline, not a result."
+  "text": "No claim yet: 2 of 14 days with data since the skill went live. This is a baseline, not a result."
  }
 }
