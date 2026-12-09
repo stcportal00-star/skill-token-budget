@@ -37,25 +37,25 @@
    ]
   },
   "composition_share": {
-   "cache_read": 0.444,
-   "cache_write": 0.329,
+   "cache_read": 0.496,
+   "cache_write": 0.313,
    "fresh": 0.0,
-   "output": 0.227
+   "output": 0.191
   },
   "context_cap_sensitivity_share": {
-   "cap_100k": 0.447,
-   "cap_150k": 0.33,
-   "cap_200k": 0.249,
-   "cap_50k": 0.6
+   "cap_100k": 0.535,
+   "cap_150k": 0.426,
+   "cap_200k": 0.337,
+   "cap_50k": 0.665
   },
   "goal_pct": 30.0,
   "levers_that_could_reach_goal_alone": [
    "context_cap"
   ],
   "levers_upper_bound_share": {
-   "cache_breaks": 0.133,
-   "context_cap": 0.33,
-   "output_cut": 0.045,
+   "cache_breaks": 0.137,
+   "context_cap": 0.426,
+   "output_cut": 0.038,
    "readonly_routing": 0.0
   },
   "reading": "Upper bounds per lever at list prices; levers overlap, so they do not add. A lever under the goal alone cannot reach it alone."
